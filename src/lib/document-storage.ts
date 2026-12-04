@@ -101,6 +101,7 @@ async function readIndexedDocuments(database: IDBDatabase): Promise<PersistedDoc
 async function writeIndexedDocuments(database: IDBDatabase, documents: PersistedDocument[]) {
   const transaction = database.transaction(DOCUMENT_STORE, "readwrite");
   const store = transaction.objectStore(DOCUMENT_STORE);
+  store.clear();
   documents.forEach((document) => store.put(withoutTemporaryContent(document)));
   await new Promise<void>((resolve, reject) => {
     transaction.oncomplete = () => resolve();
