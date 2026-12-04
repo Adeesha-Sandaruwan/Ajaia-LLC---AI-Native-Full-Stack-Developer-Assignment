@@ -2,18 +2,20 @@
 
 ## Product slice
 
-Paper is a single-page Next.js editor. The app prioritizes a complete document loop: create or import content, edit rich text, rename it, reopen it, and share it with a seeded demo user. The interface is client rendered where browser storage and the TipTap editing surface are needed; the root layout and metadata use the Next.js App Router.
+Paper is a Next.js App Router document editor. It prioritizes a complete workflow: create/import, edit rich text, reopen, invite a person by email, set public link access, and demonstrate viewer/editor permissions. TipTap JSON is the canonical document format.
 
-## Data and persistence
+## Authentication and storage
 
-TipTap JSON is the canonical document format. It retains headings, marks, lists, ownership, and the list of demo user IDs with access. `src/lib/document-storage.ts` stores documents in IndexedDB, migrates earlier `localStorage` documents, and falls back to `localStorage` if IndexedDB cannot be used. Workspace name and selected demo account are small browser preferences in `localStorage`.
+Supabase Auth uses email magic links. The browser and server use `@supabase/ssr`; the Next.js 16 proxy refreshes session cookies. Supabase Postgres stores documents and email-based document shares. The migration in `supabase/migrations` enables row-level security and gives the document owner, invited emails, and editors separate read/write rules.
 
-The share flow is a local demonstration. A document owner can add or remove one of the seeded accounts; the app filters owned and shared documents for the selected account. This demonstrates the data flow, but it is not server-enforced authorization or multi-device collaboration.
+Public links use an unguessable database token. Anonymous clients do not receive direct table access: a narrowly scoped database function returns a document only for its matching active token, and a second function accepts writes only while that token has Editor access. Changing the link to Restricted disables both functions for that token. Email invitations use Supabase Auth's token-hash email verification endpoint, so recipients can accept the link in their own browser without exposing an admin key.
 
-## Imports and validation
+Existing browser-local documents remain available for a user-triggered migration into their signed-in Supabase account. This avoids silently assigning local drafts to a real account. Existing demo share IDs are not treated as real email invitations.
 
-The importer accepts `.txt` and `.md` files up to 5 MB. It rejects other extensions, oversized files, and empty content. Markdown is parsed and sanitized before it enters TipTap; plain text is escaped and converted into paragraphs. Rich-text documents and share lists are saved together, so refreshes reopen the same content and access model.
+## File handling and validation
 
-## Scope choices
+The importer accepts `.txt` and `.md` files up to 5 MB, and rejects other extensions, oversized files, and empty content. Markdown is parsed and sanitized before it enters TipTap; plain text is escaped and converted to paragraphs. Share forms validate and normalize email addresses, and database constraints enforce valid permission values.
 
-IndexedDB keeps the product testable on a static Next.js/Vercel deployment without requiring a reviewer to configure a database account. The tradeoff is browser-local data. Real accounts, server-side authorization, simultaneous collaboration, and cross-device sync are intentionally outside this slice.
+## Scope and tradeoffs
+
+Supabase provides real cross-user persistence and access checks; Vercel hosts the Next.js app. This keeps the reviewer setup to a Supabase project and two public environment variables, with no service-role key in the browser. Public links intentionally permit anyone holding the token to view or edit according to the owner's choice. The app does not implement groups, comments, or simultaneous live editing.

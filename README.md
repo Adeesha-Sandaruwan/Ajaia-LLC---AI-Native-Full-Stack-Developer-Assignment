@@ -1,44 +1,38 @@
-# Paper — document creation and editing
+# Paper — collaborative document editor
 
-A small Next.js document editor built for the first feature of the Ajaia take-home assignment.
+A small Next.js document editor for the Ajaia AI-Native Full Stack Developer assignment.
 
-## Run locally
+## Local setup
 
-Requirements: Node.js 20.9 or newer.
+Requirements: Node.js 20.9 or newer. A Supabase project is optional for the no-login demo and required for real accounts and sharing.
+
+1. For a fresh Supabase project, run the SQL files in [`supabase/migrations`](./supabase/migrations) in filename order. If you already set up sharing, run [`20261204020000_harden_document_insert_rls.sql`](./supabase/migrations/20261204020000_harden_document_insert_rls.sql) in the SQL Editor for the same project configured in `.env.local`.
+2. Copy `.env.example` to `.env.local` and fill in the project URL and publishable key from the Supabase project settings. The publishable key is designed for client use; row-level security protects the database. Never put a Supabase secret/service-role key in a `NEXT_PUBLIC_` variable.
+3. In Supabase Auth URL Configuration, set the local Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/callback` and `http://localhost:3000/auth/confirm` as redirect URLs. Add the equivalent URLs for the deployed domain. Keep email confirmation enabled.
+4. In Supabase Auth > Email Templates, set the **Magic link** template link to `<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink">Sign in to Paper</a>`, and set the **Confirm signup** template link to `<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=signup">Confirm your Paper account</a>`. These token-hash links let the recipient accept an invitation in their own browser.
+5. Install and start the app:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). To create a production build, run `npm run build` and then `npm start`.
+Open [http://localhost:3000](http://localhost:3000). Choose **Continue without signing in** for a local demo, or enter your email and follow the magic link for a real account. Demo documents are saved in this browser only and are not shared or synced. The real account path continues to use Supabase Auth and cloud storage.
 
-Run the quality checks with `npm run lint` and `npm test`.
+Run the checks with `npm run lint`, `npm test`, and `npm run build`.
 
-## Included in this feature
+## Documents and sharing
 
-- Create documents from the sidebar button or `Ctrl+N` / `⌘N`.
-- Rename a document by editing its title above the editor.
-- Edit rich text with bold, italic, underline, Heading 1, Heading 2, bulleted lists, and numbered lists.
-- Import `.txt` and `.md` files as new editable documents. Markdown headings, emphasis, and lists are converted into rich text; text files are split into readable paragraphs.
-- Reopen documents from the sidebar. Content and formatting are saved automatically in this browser and remain available after refresh.
+- Create and edit rich-text documents with headings, bold, italic, underline, and lists.
+- Import `.txt` and `.md` files up to 5 MB. Markdown headings, emphasis, and lists are converted to editor content. Unsupported types, empty files, and oversized files are rejected.
+- Documents and sharing permissions are stored in Supabase Postgres. Rich-text content is saved as TipTap JSON.
+- The no-login demo saves documents in IndexedDB with a localStorage fallback. Demo data is isolated from real accounts and does not support cross-user sharing.
+- Add people by email and assign Viewer or Editor access. They receive a sign-in email and, after signing in with that same address, see the document under **Shared with me**. Configure [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) to send email to external addresses.
+- Turn on **Anyone with the link** to create a public viewer or editor link. The URL contains an unguessable token. Turning general access back to **Restricted** immediately disables that link.
+- Older browser-local documents remain on the device until the signed-in owner chooses **Import documents**. Previous demo-account access lists are not carried over; re-share those documents using real email addresses.
 
-## Persistence
+## Deploy to Vercel
 
-Documents are stored in the browser's IndexedDB as TipTap JSON, which preserves rich-text structure and the owner and sharing list. On browsers without usable IndexedDB, the app falls back to `localStorage`. Existing documents from the earlier `localStorage` version are migrated to IndexedDB on first load. Data remains on the current browser and device; no external database account or network connection is needed.
+Import the GitHub repository as a Next.js project. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in Vercel for the environments you deploy. Add the Vercel app's `/auth/callback` and `/auth/confirm` URLs to Supabase Auth's allowed redirects, and use the token-hash email templates described above. Configure SMTP in Supabase if reviewers need email at addresses outside the Supabase organization. The app requires no service-role key and uses Vercel's standard Next.js build (`npm run build`).
 
-## Deployment
-
-The app is compatible with Vercel and requires no environment variables. Import this GitHub repository as a Next.js project, or connect it to an existing Vercel project. Use `npm run build` as the build command. Vercel can create preview deployments from feature branches and a production deployment from the selected production branch.
-
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for the design and scope decisions.
-
-## File import limits
-
-The importer accepts `.txt` and `.md` files up to 5 MB. Other file types are not supported. Imported documents are saved locally in the current browser, like documents created in the editor.
-
-## Sharing demo
-
-The sidebar account selector switches between three seeded demo accounts: Adeesha Sandaruwan, Maya Chen, and Jordan Lee. As a document owner, use **Share** to grant either other account edit access. Switch to that account to find the document under **Shared with me** and open or edit it. The owner can remove access from the same dialog.
-
-This is a lightweight local demo: account selection and access lists are stored in the current browser. It does not provide real authentication or cross-device sharing.
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the architecture and scope decisions.
