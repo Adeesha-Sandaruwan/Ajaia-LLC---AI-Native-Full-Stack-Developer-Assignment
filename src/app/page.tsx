@@ -13,6 +13,7 @@ type DocumentRecord = {
 };
 
 const STORAGE_KEY = "papertrail.documents.v1";
+const WORKSPACE_STORAGE_KEY = "papertrail.workspace-name.v1";
 const emptyContent = { type: "doc", content: [{ type: "paragraph" }] };
 
 function newDocument(): DocumentRecord {
@@ -178,12 +179,15 @@ function formatDate(timestamp: number) {
 export default function Home() {
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [workspaceName, setWorkspaceName] = useState("My workspace");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
         const stored = window.localStorage.getItem(STORAGE_KEY);
+        setWorkspaceName(window.localStorage.getItem(WORKSPACE_STORAGE_KEY) || "My workspace");
         if (stored) {
           const parsed: unknown = JSON.parse(stored);
           if (Array.isArray(parsed)) {
@@ -206,6 +210,10 @@ export default function Home() {
   useEffect(() => {
     if (ready) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(documents));
   }, [documents, ready]);
+
+  useEffect(() => {
+    if (ready) window.localStorage.setItem(WORKSPACE_STORAGE_KEY, workspaceName);
+  }, [workspaceName, ready]);
 
   const activeDocument = useMemo(() => documents.find((document) => document.id === activeId) ?? null, [documents, activeId]);
 
@@ -234,12 +242,30 @@ export default function Home() {
 
   return (
     <main className="app-shell">
-      <aside className="sidebar">
+      {mobileNavOpen && <button className="sidebar-scrim" aria-label="Close workspace navigation" onClick={() => setMobileNavOpen(false)} />}
+      <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
         <a className="brand" href="#" aria-label="Paper home">
           <span className="brand-mark"><span /></span><span>paper<span className="brand-period">.</span></span>
         </a>
-        <div className="workspace-label">WORKSPACE</div>
-        <button className="new-document-button" onClick={createDocument}>
+        <label className="workspace-name-wrap">
+          <span className="workspace-label">WORKSPACE NAME</span>
+          <input
+            className="workspace-name-input"
+            aria-label="Workspace name"
+            value={workspaceName}
+            maxLength={48}
+            onChange={(event) => setWorkspaceName(event.target.value)}
+            onBlur={() => setWorkspaceName((current) => current.trim() || "My workspace")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+              if (event.key === "Escape") {
+                setWorkspaceName(window.localStorage.getItem(WORKSPACE_STORAGE_KEY) || "My workspace");
+                event.currentTarget.blur();
+              }
+            }}
+          />
+        </label>
+        <button className="new-document-button" onClick={() => { createDocument(); setMobileNavOpen(false); }}>
           <span className="plus-icon">＋</span> New document <span className="shortcut">⌘ N</span>
         </button>
         <div className="sidebar-section-heading"><span>YOUR DOCUMENTS</span><span className="document-count">{documents.length}</span></div>
@@ -247,7 +273,7 @@ export default function Home() {
           {documents.map((document) => (
             <button
               key={document.id}
-              onClick={() => setActiveId(document.id)}
+              onClick={() => { setActiveId(document.id); setMobileNavOpen(false); }}
               className={`document-nav-item ${activeId === document.id ? "document-nav-item-active" : ""}`}
               aria-current={activeId === document.id ? "page" : undefined}
             >
@@ -259,14 +285,17 @@ export default function Home() {
         </nav>
         <div className="sidebar-footer">
           <div className="avatar">A</div>
-          <div className="account-copy"><strong>My workspace</strong><span>Personal account</span></div>
+          <div className="account-copy"><strong>{workspaceName}</strong><span>Personal account</span></div>
           <span className="more-dots" aria-hidden="true">•••</span>
         </div>
       </aside>
 
       <section className="main-panel">
         <header className="app-header">
-          <div className="breadcrumb"><span>My workspace</span><span className="breadcrumb-slash">/</span><strong>{activeDocument?.title ?? "Documents"}</strong></div>
+          <div className="header-leading">
+            <button className="mobile-menu-button" aria-label="Open workspace navigation" onClick={() => setMobileNavOpen(true)}><span>☰</span></button>
+            <div className="breadcrumb"><span>{workspaceName}</span><span className="breadcrumb-slash">/</span><strong>{activeDocument?.title ?? "Documents"}</strong></div>
+          </div>
           <div className="header-actions"><span className="keyboard-hint">All changes saved locally</span><div className="header-avatar">A</div></div>
         </header>
 
