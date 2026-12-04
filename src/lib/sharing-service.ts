@@ -5,6 +5,19 @@ export type Permission = "viewer" | "editor";
 export type PublicPermission = "restricted" | Permission;
 
 export type SharedPerson = { email: string; permission: Permission };
+export type FeedbackKind = "comment" | "suggestion";
+export type FeedbackStatus = "open" | "resolved" | "accepted" | "rejected";
+export type DocumentFeedback = {
+  id: string;
+  kind: FeedbackKind;
+  body: string;
+  suggestedText?: string;
+  status: FeedbackStatus;
+  authorId: string;
+  authorEmail: string;
+  createdAt: number;
+};
+export type DocumentVersion = { id: string; title: string; content: Record<string, unknown>; createdAt: number; createdBy?: string | null };
 
 export type RemoteDocument = {
   id: string;
@@ -19,6 +32,8 @@ export type RemoteDocument = {
   publicPermission: PublicPermission;
   canEdit: boolean;
   importHtml?: string;
+  feedback?: DocumentFeedback[];
+  versions?: DocumentVersion[];
 };
 
 type DocumentRow = {

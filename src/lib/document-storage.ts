@@ -5,6 +5,11 @@ export type PersistedDocument = {
   updatedAt: number;
   ownerId: string;
   sharedWith: string[];
+  sharePermissions?: Record<string, "viewer" | "editor">;
+  publicPermission?: "restricted" | "viewer" | "editor";
+  shareToken?: string;
+  feedback?: import("@/lib/sharing-service").DocumentFeedback[];
+  versions?: import("@/lib/sharing-service").DocumentVersion[];
   importHtml?: string;
 };
 

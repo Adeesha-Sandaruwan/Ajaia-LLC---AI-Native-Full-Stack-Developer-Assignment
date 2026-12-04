@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Link2, LockKeyhole, Plus, UserRound, X } from "lucide-react";
 import type { Permission, PublicPermission, RemoteDocument } from "@/lib/sharing-service";
+import { DEMO_USERS } from "@/lib/demo-sharing";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const suggestedPeople = [
+const realSuggestedPeople = [
   { name: "Maya Chen", email: "maya@example.com", initials: "MC" },
   { name: "Jordan Lee", email: "jordan@example.com", initials: "JL" },
   { name: "Sam Rivera", email: "sam@example.com", initials: "SR" },
@@ -15,6 +16,7 @@ export function ShareDialog({
   document,
   userEmail,
   linkUrl,
+  demoMode = false,
   onGrant,
   onRevoke,
   onPermissionChange,
@@ -24,6 +26,7 @@ export function ShareDialog({
   document: RemoteDocument;
   userEmail: string;
   linkUrl: string;
+  demoMode?: boolean;
   onGrant: (email: string, permission: Permission) => Promise<void>;
   onRevoke: (email: string) => Promise<void>;
   onPermissionChange: (email: string, permission: Permission) => Promise<void>;
@@ -37,6 +40,9 @@ export function ShareDialog({
   const [copied, setCopied] = useState(false);
   const [toast, setToast] = useState("");
   const toastTimeout = useRef<number | null>(null);
+  const suggestedPeople = demoMode
+    ? DEMO_USERS.map((person) => ({ name: person.name, email: person.email, initials: person.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase() }))
+    : realSuggestedPeople;
 
   const showToast = (text: string) => {
     if (toastTimeout.current !== null) window.clearTimeout(toastTimeout.current);
@@ -68,7 +74,9 @@ export function ShareDialog({
     const normalized = email.trim().toLowerCase();
     if (!emailPattern.test(normalized)) { setMessage("Enter a valid email address."); return; }
     if (normalized === userEmail.toLowerCase()) { setMessage("You already own this document."); return; }
-    await runAction(() => onGrant(normalized, permission), `Invitation sent to ${normalized}. They can open this document after signing in.`);
+    await runAction(() => onGrant(normalized, permission), demoMode
+      ? `Access granted to ${normalized}. Switch to that demo account to view the document.`
+      : `Invitation sent to ${normalized}. They can open this document after signing in.`);
     setEmail("");
   };
 
@@ -132,7 +140,7 @@ export function ShareDialog({
         {document.publicPermission !== "restricted" && <select aria-label="Link access permission" className="person-permission-select link-permission-select" value={document.publicPermission} disabled={busy} onChange={(event) => void runAction(() => onLinkPermissionChange(event.target.value as PublicPermission), `Anyone with the link can ${event.target.value === "editor" ? "edit" : "view"}.`)}><option value="viewer">Viewer</option><option value="editor">Editor</option></select>}
       </div>
       <footer className="share-dialog-footer">
-        <p className="share-demo-note">People added by email receive a sign-in link. They must sign in with that address to open this document. Link access works for anyone who has the copied link.</p>
+        <p className="share-demo-note">{demoMode ? "Demo sharing is simulated with seeded accounts in this browser. Shared links also open only in this browser." : "People added by email receive a sign-in link. They must sign in with that address to open this document."} Link access works for anyone who has the copied link.</p>
         <div className="share-footer-actions">
           {document.publicPermission !== "restricted" && <button className="copy-share-link-button" onClick={() => void copyLink()}>{copied ? <Check size={14} /> : <Copy size={14} />}{copied ? "Copied" : "Copy link"}</button>}
           <button className="share-done-button" onClick={onClose}>Done</button>

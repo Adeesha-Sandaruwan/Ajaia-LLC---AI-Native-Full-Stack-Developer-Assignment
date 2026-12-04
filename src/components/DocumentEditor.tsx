@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
@@ -81,12 +81,14 @@ export function DocumentEditor({
   currentUserId,
   onChange,
   onRename,
+  featureActions,
 }: {
   document: RemoteDocument;
   currentUserId: string;
   onChange: (content: Record<string, unknown>, importComplete?: boolean) => void;
   onRename: (title: string) => void;
   onShare?: () => void;
+  featureActions?: React.ReactNode;
 }) {
   const [title, setTitle] = useState(document.title);
   const cancelTitleBlur = useRef(false);
@@ -101,6 +103,13 @@ export function DocumentEditor({
       if (document.importHtml) onChange(currentEditor.getJSON() as Record<string, unknown>, true);
     },
   });
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(document.canEdit);
+    const currentContent = JSON.stringify(editor.getJSON());
+    const nextContent = JSON.stringify(document.content);
+    if (!document.importHtml && currentContent !== nextContent) editor.commands.setContent(document.content as never, { emitUpdate: false });
+  }, [editor, document.canEdit, document.content, document.importHtml]);
   const wordCount = useEditorState({
     editor,
     selector: ({ editor: currentEditor }) => currentEditor?.state.doc.textContent.trim().split(/\s+/).filter(Boolean).length ?? 0,
@@ -126,6 +135,7 @@ export function DocumentEditor({
         }} />
         <div className="document-meta">{document.ownerId === currentUserId ? <><span>Owned by you</span><span className="meta-dot">·</span><span>{document.sharedWith.length ? `Shared with ${document.sharedWith.length}` : document.publicPermission !== "restricted" ? "Anyone with the link" : "Restricted"}</span></> : <><span>Shared by {document.ownerEmail}</span><span className="meta-dot">·</span><span>{document.canEdit ? "Can edit" : "Viewer"}</span></>}</div>
       </div>
+      <div className="document-feature-actions">{featureActions}</div>
     </div>
     <EditorToolbar editor={editor} disabled={!document.canEdit} />
     <div className="paper-scroll"><div className="paper"><EditorContent editor={editor} /></div></div>

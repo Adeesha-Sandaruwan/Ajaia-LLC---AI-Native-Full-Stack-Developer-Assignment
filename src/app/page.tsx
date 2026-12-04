@@ -10,25 +10,35 @@ import {
   ChevronRight,
   Clock3,
   FileText,
+  FileDown,
   FolderOpen,
+  History,
   LogOut,
   Menu,
+  MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
+  Printer,
   Plus,
   Search,
   Share2,
   Upload,
+  UserRound,
   X,
 } from "lucide-react";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { DocumentEditor } from "@/components/DocumentEditor";
+import { CollaborationPresence } from "@/components/CollaborationPresence";
+import { DocumentFeedbackPanel } from "@/components/DocumentFeedbackPanel";
 import { ShareDialog } from "@/components/ShareDialog";
+import { VersionHistoryPanel } from "@/components/VersionHistoryPanel";
 import { SetupScreen, SignInScreen } from "@/components/SignInScreen";
 import { createSupabaseBrowserClient, hasSupabaseConfig } from "@/lib/supabase/client";
 import { explainEmailSendError } from "@/lib/auth-email-errors";
-import { loadDocuments as loadLocalDocuments, saveDocuments as saveLocalDocuments, type PersistedDocument } from "@/lib/document-storage";
+import { downloadMarkdown } from "@/lib/document-export";
+import { loadDocuments as loadLocalDocuments } from "@/lib/document-storage";
+import { DEFAULT_DEMO_USER_ID, DEMO_ACCOUNT_KEY, DEMO_MODE_KEY, DEMO_USERS, getDemoUser, loadDemoDocuments, localToDemoDocument, saveDemoDocuments } from "@/lib/demo-sharing";
 import {
   createRemoteDocument,
   listDocuments,
@@ -42,38 +52,6 @@ import {
 
 const emptyContent = { type: "doc", content: [{ type: "paragraph" }] };
 const demoAccountIds = ["adeesha", "maya", "jordan"];
-const demoOwnerId = "paper-demo-local";
-const demoEmail = "demo@paper.local";
-const demoModeKey = "papertrail.demo-mode.v1";
-
-function localToRemote(document: PersistedDocument): RemoteDocument {
-  return {
-    id: document.id,
-    title: document.title,
-    content: document.content,
-    updatedAt: document.updatedAt,
-    ownerId: demoOwnerId,
-    ownerEmail: demoEmail,
-    sharedWith: [],
-    sharePermissions: {},
-    shareToken: document.id,
-    publicPermission: "restricted",
-    canEdit: true,
-    importHtml: document.importHtml,
-  };
-}
-
-function remoteToLocal(document: RemoteDocument): PersistedDocument {
-  return {
-    id: document.id,
-    title: document.title,
-    content: document.content,
-    updatedAt: document.updatedAt,
-    ownerId: demoOwnerId,
-    sharedWith: [],
-    importHtml: document.importHtml,
-  };
-}
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -162,6 +140,7 @@ export default function Home() {
   const [authReady, setAuthReady] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
   const [demoLoaded, setDemoLoaded] = useState(false);
+  const [demoUserId, setDemoUserId] = useState<string>(DEFAULT_DEMO_USER_ID);
   const [documents, setDocuments] = useState<RemoteDocument[]>([]);
   const [dirtyDocumentIds, setDirtyDocumentIds] = useState<Set<string>>(() => new Set());
   const [saveStatus, setSaveStatus] = useState("Saved to your account");
@@ -174,6 +153,7 @@ export default function Home() {
   const [documentSearch, setDocumentSearch] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [activityPanel, setActivityPanel] = useState<"comments" | "history" | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [loadingDocuments, setLoadingDocuments] = useState(false);
@@ -183,6 +163,8 @@ export default function Home() {
   const [importingLocalDrafts, setImportingLocalDrafts] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const documentsRef = useRef(documents);
+  const demoSnapshotBaseline = useRef(new Map<string, { title: string; content: Record<string, unknown> }>());
+  const demoSnapshotsInitialized = useRef(false);
 
   useEffect(() => { documentsRef.current = documents; }, [documents]);
   useEffect(() => {
@@ -191,7 +173,9 @@ export default function Home() {
       try { setWorkspaceName(window.localStorage.getItem("papertrail.workspace-name.v1") || "My workspace"); }
       catch { /* Workspace names are optional when browser storage is disabled. */ }
       try {
-        if (window.localStorage.getItem(demoModeKey) === "true") {
+        if (window.localStorage.getItem(DEMO_MODE_KEY) === "true") {
+          const savedDemoUser = window.localStorage.getItem(DEMO_ACCOUNT_KEY);
+          if (savedDemoUser && DEMO_USERS.some((user) => user.id === savedDemoUser)) setDemoUserId(savedDemoUser);
           setDemoMode(true);
           setAuthReady(true);
           return;
@@ -225,11 +209,10 @@ export default function Home() {
       let active = true;
       const timer = window.setTimeout(() => {
         setLoadingDocuments(true);
-        void loadLocalDocuments(demoOwnerId, demoAccountIds).then(({ documents: saved }) => {
+        void loadDemoDocuments(demoUserId).then((saved) => {
           if (!active) return;
-          const localDocuments = saved.map(localToRemote);
-          setDocuments(localDocuments);
-          setActiveId((current) => localDocuments.some((document) => document.id === current) ? current : localDocuments[0]?.id ?? null);
+          setDocuments(saved);
+          setActiveId((current) => saved.some((document) => document.id === current) ? current : null);
           setLocalDrafts([]);
           setDemoLoaded(true);
         }).catch((error: unknown) => {
@@ -261,7 +244,7 @@ export default function Home() {
       }).finally(() => { if (active) setLoadingDocuments(false); });
     }, 0);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [client, user, demoMode]);
+  }, [client, user, demoMode, demoUserId]);
 
   useEffect(() => {
     if (demoMode || !client || !user || loadingDocuments || dirtyDocumentIds.size === 0) return;
@@ -292,7 +275,7 @@ export default function Home() {
   useEffect(() => {
     if (!demoMode || !demoLoaded || loadingDocuments) return;
     let active = true;
-    void saveLocalDocuments(documents.filter((document) => !document.importHtml).map(remoteToLocal)).then(() => {
+    void saveDemoDocuments(documents.filter((document) => !document.importHtml)).then(() => {
       if (active) setSaveStatus("Saved on this device");
     }).catch((error: unknown) => {
       if (active) {
@@ -303,28 +286,57 @@ export default function Home() {
     return () => { active = false; };
   }, [demoMode, demoLoaded, loadingDocuments, documents]);
 
-  const activeUserId = demoMode ? demoOwnerId : user?.id ?? "";
-  const currentEmail = demoMode ? demoEmail : user?.email?.trim().toLowerCase() ?? "";
-  const ownedDocuments = useMemo(() => documents.filter((document) => document.ownerId === activeUserId), [documents, activeUserId]);
-  const sharedDocuments = useMemo(() => documents.filter((document) => document.ownerId !== activeUserId && document.sharedWith.includes(currentEmail)), [documents, activeUserId, currentEmail]);
-  const activeDocument = useMemo(() => documents.find((document) => document.id === activeId) ?? documents[0] ?? null, [documents, activeId]);
+  useEffect(() => {
+    if (!demoMode || !demoLoaded) return;
+    if (!demoSnapshotsInitialized.current) {
+      demoSnapshotBaseline.current = new Map(documents.map((document) => [document.id, { title: document.title, content: document.content }]));
+      demoSnapshotsInitialized.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const snapshots = new Map<string, { title: string; content: Record<string, unknown> }>();
+      for (const document of documents) {
+        const previous = demoSnapshotBaseline.current.get(document.id);
+        demoSnapshotBaseline.current.set(document.id, { title: document.title, content: document.content });
+        if (previous && (previous.title !== document.title || JSON.stringify(previous.content) !== JSON.stringify(document.content))) snapshots.set(document.id, previous);
+      }
+      if (snapshots.size === 0) return;
+      setDocuments((current) => current.map((document) => {
+        const previous = snapshots.get(document.id);
+        return previous ? {
+          ...document,
+          versions: [{ id: crypto.randomUUID(), ...previous, createdAt: Date.now(), createdBy: demoUserId }, ...(document.versions ?? [])].slice(0, 50),
+        } : document;
+      }));
+    }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [demoMode, demoLoaded, documents, demoUserId]);
+
+  const activeUserId = demoMode ? demoUserId : user?.id ?? "";
+  const currentEmail = demoMode ? getDemoUser(demoUserId).email : user?.email?.trim().toLowerCase() ?? "";
+  const viewerDocuments = useMemo(() => demoMode ? documents.map((document) => ({ ...document, canEdit: document.ownerId === activeUserId || document.sharePermissions[currentEmail] === "editor" || document.publicPermission === "editor" })) : documents, [documents, demoMode, activeUserId, currentEmail]);
+  const ownedDocuments = useMemo(() => viewerDocuments.filter((document) => document.ownerId === activeUserId), [viewerDocuments, activeUserId]);
+  const sharedDocuments = useMemo(() => viewerDocuments.filter((document) => document.ownerId !== activeUserId && document.sharedWith.includes(currentEmail)), [viewerDocuments, activeUserId, currentEmail]);
+  const availableDocuments = useMemo(() => demoMode ? viewerDocuments.filter((document) => document.ownerId === activeUserId || document.sharedWith.includes(currentEmail) || document.publicPermission !== "restricted") : viewerDocuments, [viewerDocuments, demoMode, activeUserId, currentEmail]);
+  const activeDocument = useMemo(() => availableDocuments.find((document) => document.id === activeId) ?? availableDocuments[0] ?? null, [availableDocuments, activeId]);
   const visibleDocuments = useMemo(() => {
     const query = documentSearch.trim().toLowerCase();
-    return documents.filter((document) => {
+    return availableDocuments.filter((document) => {
       const owned = document.ownerId === activeUserId;
       const matchesFilter = documentFilter === "all" || (documentFilter === "owned" ? owned : !owned);
       const matchesSearch = !query || document.title.toLowerCase().includes(query) || document.ownerEmail.toLowerCase().includes(query);
       return matchesFilter && matchesSearch;
     });
-  }, [documents, activeUserId, documentFilter, documentSearch]);
+  }, [availableDocuments, activeUserId, documentFilter, documentSearch]);
 
   const createDocument = useCallback(async () => {
     setPageError("");
     try {
       const document = demoMode
-        ? localToRemote({ id: crypto.randomUUID(), title: "Untitled document", content: emptyContent, updatedAt: Date.now(), ownerId: demoOwnerId, sharedWith: [] })
+        ? localToDemoDocument({ id: crypto.randomUUID(), title: "Untitled document", content: emptyContent, updatedAt: Date.now(), ownerId: demoUserId, sharedWith: [], sharePermissions: {}, publicPermission: "restricted" }, demoUserId)
         : client && user ? await createRemoteDocument(client, user, { title: "Untitled document", content: emptyContent }) : null;
       if (!document) return;
+      if (demoMode) demoSnapshotBaseline.current.set(document.id, { title: document.title, content: document.content });
       setDocuments((current) => [document, ...current]);
       setActiveId(document.id);
       setDashboardOpen(false);
@@ -332,7 +344,7 @@ export default function Home() {
     } catch (error) {
       setPageError(error instanceof Error ? error.message : "Could not create the document.");
     }
-  }, [client, user, demoMode]);
+  }, [client, user, demoMode, demoUserId]);
 
   const importFile = useCallback(async (file: File) => {
     if ((!client || !user) && !demoMode) return;
@@ -350,8 +362,9 @@ export default function Home() {
         : source.replace(/\r\n?/g, "\n").split(/\n{2,}/).map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`).join("");
       const title = file.name.replace(/\.(txt|md)$/i, "").trim() || "Untitled document";
       const document = demoMode
-        ? localToRemote({ id: crypto.randomUUID(), title, content: emptyContent, updatedAt: Date.now(), ownerId: demoOwnerId, sharedWith: [], importHtml: html })
+        ? localToDemoDocument({ id: crypto.randomUUID(), title, content: emptyContent, updatedAt: Date.now(), ownerId: demoUserId, sharedWith: [], sharePermissions: {}, publicPermission: "restricted", importHtml: html }, demoUserId)
         : await createRemoteDocument(client!, user!, { title, content: emptyContent });
+      if (demoMode) demoSnapshotBaseline.current.set(document.id, { title: document.title, content: document.content });
       setDocuments((current) => [{ ...document, importHtml: html }, ...current]);
       setActiveId(document.id);
       setDashboardOpen(false);
@@ -362,7 +375,7 @@ export default function Home() {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
-  }, [client, user, demoMode]);
+  }, [client, user, demoMode, demoUserId]);
 
   const updateDocument = useCallback((id: string, updates: Partial<RemoteDocument>) => {
     setDocuments((current) => current.map((document) => document.id === id ? { ...document, ...updates, updatedAt: Math.max(Date.now(), document.updatedAt + 1) } : document));
@@ -377,7 +390,18 @@ export default function Home() {
   };
 
   const grantAccess = async (email: string, permission: Permission) => {
-    if (!client || !user || !activeDocument) throw new Error("Sign in again to change sharing.");
+    if (!activeDocument) throw new Error("Select a document before changing sharing.");
+    if (demoMode) {
+      const target = DEMO_USERS.find((account) => account.email === email);
+      if (!target) throw new Error("Demo sharing works with the seeded accounts. Try Maya or Jordan from the suggestions.");
+      if (target.id === demoUserId) throw new Error("You already own this document.");
+      updateDocument(activeDocument.id, {
+        sharedWith: [...new Set([...activeDocument.sharedWith, email])],
+        sharePermissions: { ...activeDocument.sharePermissions, [email]: permission },
+      });
+      return;
+    }
+    if (!client || !user) throw new Error("Sign in again to change sharing.");
     await setPersonAccess(client, activeDocument.id, email, permission, user.id);
     const { error } = await client.auth.signInWithOtp({
       email,
@@ -387,16 +411,31 @@ export default function Home() {
     if (error) throw new Error(`Document access was saved, but the invitation email was not sent. ${explainEmailSendError(error)}`);
   };
   const revokeAccess = async (email: string) => {
+    if (demoMode && activeDocument) {
+      updateDocument(activeDocument.id, {
+        sharedWith: activeDocument.sharedWith.filter((sharedEmail) => sharedEmail !== email),
+        sharePermissions: Object.fromEntries(Object.entries(activeDocument.sharePermissions).filter(([sharedEmail]) => sharedEmail !== email)),
+      });
+      return;
+    }
     if (!client || !user || !activeDocument) throw new Error("Sign in again to change sharing.");
     await setPersonAccess(client, activeDocument.id, email, null, user.id);
     await refreshDocuments();
   };
   const changePersonPermission = async (email: string, permission: Permission) => {
+    if (demoMode && activeDocument) {
+      updateDocument(activeDocument.id, { sharePermissions: { ...activeDocument.sharePermissions, [email]: permission } });
+      return;
+    }
     if (!client || !user || !activeDocument) throw new Error("Sign in again to change sharing.");
     await setPersonAccess(client, activeDocument.id, email, permission, user.id);
     await refreshDocuments();
   };
   const changeLinkPermission = async (permission: PublicPermission) => {
+    if (demoMode && activeDocument) {
+      updateDocument(activeDocument.id, { publicPermission: permission });
+      return;
+    }
     if (!client || !activeDocument) throw new Error("Sign in again to change sharing.");
     await setLinkAccess(client, activeDocument.id, permission);
     await refreshDocuments();
@@ -431,19 +470,21 @@ export default function Home() {
   }, [createDocument, user, demoMode]);
 
   const startDemo = () => {
-    try { window.localStorage.setItem(demoModeKey, "true"); } catch { /* Demo mode remains available in this tab. */ }
+    try { window.localStorage.setItem(DEMO_MODE_KEY, "true"); window.localStorage.setItem(DEMO_ACCOUNT_KEY, demoUserId); } catch { /* Demo mode remains available in this tab. */ }
     setUser(null);
     setDocuments([]);
     setActiveId(null);
     setDemoLoaded(false);
+    demoSnapshotsInitialized.current = false;
     setLoadingDocuments(true);
     setDemoMode(true);
     setSaveStatus("Saved on this device");
   };
   const leaveDemo = () => {
-    try { window.localStorage.removeItem(demoModeKey); } catch { /* The app can still return to sign-in in this tab. */ }
+    try { window.localStorage.removeItem(DEMO_MODE_KEY); } catch { /* The app can still return to sign-in in this tab. */ }
     setDemoMode(false);
     setDemoLoaded(false);
+    demoSnapshotsInitialized.current = false;
     setDocuments([]);
     setActiveId(null);
     if (client) {
@@ -451,12 +492,21 @@ export default function Home() {
       void client.auth.getUser().then(({ data }) => setUser(data.user)).catch(() => setUser(null));
     }
   };
+  const switchDemoUser = (userId: string) => {
+    setDemoUserId(userId);
+    try { window.localStorage.setItem(DEMO_ACCOUNT_KEY, userId); } catch { /* Switching remains available in this tab. */ }
+    setActiveId(null);
+    setDocumentFilter("all");
+    setDocumentSearch("");
+    setDashboardOpen(true);
+    setAccountMenuOpen(false);
+  };
 
   if (!hasSupabaseConfig() && !demoMode) return <SetupScreen onDemo={startDemo} />;
   if (!authReady) return <main className="welcome-state"><div className="welcome-icon"><FileText size={23} /></div><p>Opening your workspace…</p></main>;
   if (!user && !demoMode) return <SignInScreen client={client} onDemo={startDemo} />;
 
-  const shareUrl = activeDocument && typeof window !== "undefined" ? `${window.location.origin}/share/${activeDocument.shareToken}` : "";
+  const shareUrl = activeDocument && typeof window !== "undefined" ? `${window.location.origin}${demoMode ? "/demo/share/" : "/share/"}${activeDocument.shareToken}` : "";
   const initials = currentEmail.slice(0, 2).toUpperCase() || "U";
   const greetingName = currentEmail.split("@")[0]?.split(/[._-]/)[0] || "there";
   const saveLabel = saveStatus.toLowerCase().includes("couldn’t") || saveStatus.toLowerCase().includes("couldn't")
@@ -503,10 +553,10 @@ export default function Home() {
         <div className="header-actions">
           {demoMode && <span className="demo-mode-badge">DEMO · THIS DEVICE</span>}
           {!dashboardOpen && <span className={`header-save-status save-${saveLabel.toLowerCase()}`} aria-live="polite">{saveLabel === "Saved" ? <Check size={14} /> : saveLabel === "Saving" ? <span className="save-spinner" /> : <X size={14} />}{saveLabel}</span>}
-          {!demoMode && !dashboardOpen && activeDocument?.ownerId === user?.id && <button className="header-share-button" onClick={() => setShareDialogOpen(true)}><Share2 size={15} />Share</button>}
+          {!dashboardOpen && activeDocument?.ownerId === activeUserId && <button className="header-share-button" onClick={() => setShareDialogOpen(true)}><Share2 size={15} />Share</button>}
           <div className="account-menu-wrap">
             <button className="header-avatar" aria-label="Open account menu" aria-expanded={accountMenuOpen} onClick={() => setAccountMenuOpen((current) => !current)}>{initials}</button>
-            {accountMenuOpen && <div className="account-menu" role="menu"><span className="account-menu-email">{demoMode ? "Demo · saved on this device" : currentEmail}</span><button role="menuitem" onClick={() => { setAccountMenuOpen(false); if (demoMode) leaveDemo(); else void client?.auth.signOut(); }}><LogOut size={15} />{demoMode ? "Switch to real login" : "Sign out"}</button></div>}
+            {accountMenuOpen && <div className="account-menu" role="menu"><span className="account-menu-email">{demoMode ? `${getDemoUser(demoUserId).name} · Demo` : currentEmail}</span>{demoMode && DEMO_USERS.filter((account) => account.id !== demoUserId).map((account) => <button key={account.id} role="menuitem" onClick={() => switchDemoUser(account.id)}><UserRound size={15} />Switch to {account.name}</button>)}<button role="menuitem" onClick={() => { setAccountMenuOpen(false); if (demoMode) leaveDemo(); else void client?.auth.signOut(); }}><LogOut size={15} />{demoMode ? "Switch to real login" : "Sign out"}</button></div>}
           </div>
         </div>
       </header>
@@ -521,7 +571,7 @@ export default function Home() {
           <button className="create-tile" onClick={() => void createDocument()}><span className="dashboard-tile-icon"><Plus size={19} /></span><span><strong>New document</strong><small>Start with a blank page</small></span><ChevronRight size={17} className="dashboard-tile-arrow" /></button>
           <button className="import-tile" onClick={() => fileInputRef.current?.click()} disabled={uploading}><span className="dashboard-tile-icon"><Upload size={18} /></span><span><strong>{uploading ? "Importing file…" : "Import file"}</strong><small>.txt or .md · up to 5 MB</small></span><ChevronRight size={17} className="dashboard-tile-arrow" /></button>
         </div>
-        <div className="documents-heading"><div><p className="dashboard-eyebrow">YOUR LIBRARY</p><h2>Your documents</h2></div><span className="library-count">{documents.length} {documents.length === 1 ? "document" : "documents"}</span></div>
+        <div className="documents-heading"><div><p className="dashboard-eyebrow">YOUR LIBRARY</p><h2>Your documents</h2></div><span className="library-count">{availableDocuments.length} {availableDocuments.length === 1 ? "document" : "documents"}</span></div>
         <div className="document-controls">
           <div className="document-tabs" role="tablist" aria-label="Filter documents">
             {(["all", "owned", "shared"] as const).map((filter) => <button key={filter} role="tab" aria-selected={documentFilter === filter} className={documentFilter === filter ? "document-tab document-tab-active" : "document-tab"} onClick={() => setDocumentFilter(filter)}>{filter === "all" ? "All" : filter === "owned" ? "Owned" : "Shared"}<span>{filter === "all" ? documents.length : filter === "owned" ? ownedDocuments.length : sharedDocuments.length}</span></button>)}
@@ -529,8 +579,16 @@ export default function Home() {
           <label className="document-search"><Search size={16} /><input value={documentSearch} onChange={(event) => setDocumentSearch(event.target.value)} placeholder="Search documents" aria-label="Search documents" />{documentSearch && <button aria-label="Clear search" onClick={() => setDocumentSearch("")}><X size={14} /></button>}</label>
         </div>
         {visibleDocuments.length ? <div className="document-grid">{visibleDocuments.map((document, index) => <DocumentCard key={document.id} document={document} owned={document.ownerId === activeUserId} index={index} onOpen={() => openDocument(document.id)} />)}</div> : <div className="dashboard-empty"><span className="dashboard-empty-icon"><AlignLeft size={20} /></span><h3>{documents.length === 0 ? "A fresh page is waiting." : "No documents found."}</h3><p>{documents.length === 0 ? "Create your first document or bring in a file to get started." : "Try another search or choose a different filter."}</p>{documents.length === 0 && <button onClick={() => void createDocument()}><Plus size={16} />Create a document</button>}</div>}
-      </section> : activeDocument ? <div className="editor-layout" key={activeDocument.id}><DocumentEditor document={activeDocument} currentUserId={activeUserId} onChange={(content, importComplete) => updateDocument(activeDocument.id, { content, ...(importComplete ? { importHtml: undefined } : {}) })} onRename={(title) => updateDocument(activeDocument.id, { title })} /></div> : null}
+      </section> : activeDocument ? <div className="editor-layout" key={activeDocument.id}><DocumentEditor document={activeDocument} currentUserId={activeUserId} onChange={(content, importComplete) => updateDocument(activeDocument.id, { content, ...(importComplete ? { importHtml: undefined } : {}) })} onRename={(title) => updateDocument(activeDocument.id, { title })} featureActions={<>
+        <CollaborationPresence client={client} documentId={activeDocument.id} userId={activeUserId} name={demoMode ? getDemoUser(demoUserId).name : currentEmail.split("@")[0]} email={currentEmail} demoMode={demoMode} />
+        <button className="document-feature-button" aria-label="Comments and suggestions" title="Comments and suggestions" onClick={() => setActivityPanel("comments")}><MessageSquareText size={15} /></button>
+        <button className="document-feature-button" aria-label="Version history" title="Version history" onClick={() => setActivityPanel("history")}><History size={15} /></button>
+        <button className="document-feature-button" aria-label="Export as Markdown" title="Export as Markdown" onClick={() => downloadMarkdown(activeDocument)}><FileDown size={15} /></button>
+        <button className="document-feature-button" aria-label="Print or save as PDF" title="Print or save as PDF" onClick={() => window.print()}><Printer size={15} /></button>
+      </>} /></div> : null}
     </section>
-    {!demoMode && shareDialogOpen && activeDocument && client && user && activeDocument.ownerId === user.id && <ShareDialog document={activeDocument} userEmail={currentEmail} linkUrl={shareUrl} onGrant={grantAccess} onRevoke={revokeAccess} onPermissionChange={changePersonPermission} onLinkPermissionChange={changeLinkPermission} onClose={() => setShareDialogOpen(false)} />}
+    {activityPanel === "comments" && activeDocument && <DocumentFeedbackPanel document={activeDocument} client={client} user={user} currentUserId={activeUserId} userEmail={currentEmail} demoMode={demoMode} onDemoUpdate={(feedback) => updateDocument(activeDocument.id, { feedback })} onClose={() => setActivityPanel(null)} />}
+    {activityPanel === "history" && activeDocument && <VersionHistoryPanel document={activeDocument} client={client} demoMode={demoMode} onRestore={(version) => updateDocument(activeDocument.id, { title: version.title, content: version.content })} onClose={() => setActivityPanel(null)} />}
+    {shareDialogOpen && activeDocument && activeDocument.ownerId === activeUserId && (demoMode || (client && user)) && <ShareDialog document={activeDocument} userEmail={currentEmail} linkUrl={shareUrl} demoMode={demoMode} onGrant={grantAccess} onRevoke={revokeAccess} onPermissionChange={changePersonPermission} onLinkPermissionChange={changeLinkPermission} onClose={() => setShareDialogOpen(false)} />}
   </main>;
 }

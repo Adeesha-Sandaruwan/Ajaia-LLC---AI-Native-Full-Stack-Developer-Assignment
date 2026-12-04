@@ -39,6 +39,7 @@ export function SignInScreen({ client, onDemo }: { client: SupabaseClient | null
       </form>}
       <div className="auth-divider"><span>or</span></div>
       <button className="demo-submit" type="button" onClick={onDemo}>Continue without signing in</button>
+      <p className="demo-signin-note">Try seeded accounts and simulated sharing. Demo data stays in this browser.</p>
       <p className="auth-footnote">A new account is created automatically the first time you sign in.</p>
     </section>
   </main>;
@@ -49,7 +50,7 @@ export function SetupScreen({ onDemo }: { onDemo?: () => void }) {
     <Link className="brand auth-brand" href="/"><span className="brand-mark"><span /></span><span>paper<span className="brand-period">.</span></span></Link>
     <p className="welcome-eyebrow">ONE LAST SETUP STEP</p>
     <h1>Connect your workspace.</h1>
-    <p className="auth-description">Real accounts and sharing need a Supabase project. Add its URL and publishable key to your deployment environment to enable sign-in, document storage, and link access.</p>
+    <p className="auth-description">Real accounts and cross-device sharing need a Supabase project. Continue without signing in to try the local demo.</p>
     <pre className="setup-env"><code>NEXT_PUBLIC_SUPABASE_URL=…{"\n"}NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=…</code></pre>
     <p className="auth-footnote">Run the SQL migration in <code>supabase/migrations</code> before signing in. External email sign-in links require custom SMTP in Supabase.</p>
     {onDemo && <button className="demo-submit setup-demo-submit" type="button" onClick={onDemo}>Continue without signing in</button>}
