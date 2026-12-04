@@ -28,6 +28,7 @@ Run the checks with `npm run lint`, `npm test`, and `npm run build`.
 - Documents and sharing permissions are stored in Supabase Postgres. Rich-text content is saved as TipTap JSON.
 - The no-login demo saves documents in IndexedDB with a localStorage fallback. Demo data is isolated from real accounts and does not support cross-user sharing.
 - Add people by email and assign Viewer or Editor access. They receive a sign-in email and, after signing in with that same address, see the document under **Shared with me**. Configure [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) to send email to external addresses.
+- Supabase's built-in email provider has a low project-wide rate limit. If sign-in or invite email hits the limit, wait for it to reset or configure custom SMTP; document access remains saved if only the invitation email failed.
 - Turn on **Anyone with the link** to create a public viewer or editor link. The URL contains an unguessable token. Turning general access back to **Restricted** immediately disables that link.
 - Older browser-local documents remain on the device until the signed-in owner chooses **Import documents**. Previous demo-account access lists are not carried over; re-share those documents using real email addresses.
 

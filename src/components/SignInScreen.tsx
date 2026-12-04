@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import Link from "next/link";
+import { explainEmailSendError } from "@/lib/auth-email-errors";
 
 export function SignInScreen({ client, onDemo }: { client: SupabaseClient | null; onDemo: () => void }) {
   const [email, setEmail] = useState("");
@@ -19,7 +20,7 @@ export function SignInScreen({ client, onDemo }: { client: SupabaseClient | null
       email: email.trim().toLowerCase(),
       options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
     });
-    if (authError) setError(authError.message);
+    if (authError) setError(explainEmailSendError(authError));
     else setSent(true);
     setSending(false);
   };

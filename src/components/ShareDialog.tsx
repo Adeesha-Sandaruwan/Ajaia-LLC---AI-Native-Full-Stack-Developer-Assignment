@@ -138,7 +138,7 @@ export function ShareDialog({
           <button className="share-done-button" onClick={onClose}>Done</button>
         </div>
       </footer>
-      {message && <p className={`share-feedback ${message.toLowerCase().includes("could not") || message.toLowerCase().includes("valid") ? "share-feedback-error" : ""}`} role="status">{message}</p>}
+      {message && <p className={`share-feedback ${/could not|valid|rate limit|not sent|not authorized|blocked/i.test(message) ? "share-feedback-error" : ""}`} role="status">{message}</p>}
     </section>
     {toast && <div className="share-toast" role="status"><span><Check size={14} /></span>{toast}</div>}
   </div>;

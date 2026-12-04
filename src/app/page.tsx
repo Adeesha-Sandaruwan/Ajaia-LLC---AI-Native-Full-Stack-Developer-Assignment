@@ -27,6 +27,7 @@ import { DocumentEditor } from "@/components/DocumentEditor";
 import { ShareDialog } from "@/components/ShareDialog";
 import { SetupScreen, SignInScreen } from "@/components/SignInScreen";
 import { createSupabaseBrowserClient, hasSupabaseConfig } from "@/lib/supabase/client";
+import { explainEmailSendError } from "@/lib/auth-email-errors";
 import { loadDocuments as loadLocalDocuments, saveDocuments as saveLocalDocuments, type PersistedDocument } from "@/lib/document-storage";
 import {
   createRemoteDocument,
@@ -383,7 +384,7 @@ export default function Home() {
       options: { emailRedirectTo: `${window.location.origin}/auth/confirm` },
     });
     await refreshDocuments();
-    if (error) throw new Error(`Access was granted, but the invitation email could not be sent. Share the app URL with them to sign in. ${error.message}`);
+    if (error) throw new Error(`Document access was saved, but the invitation email was not sent. ${explainEmailSendError(error)}`);
   };
   const revokeAccess = async (email: string) => {
     if (!client || !user || !activeDocument) throw new Error("Sign in again to change sharing.");
