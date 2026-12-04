@@ -93,7 +93,7 @@ export async function createRemoteDocument(
     content: document.content,
   }).select("*").single();
   if (result.error?.code === "42501") {
-    throw new Error("The database blocked document creation. Apply the latest migration in supabase/migrations to update the documents row-level security policy, then try again.");
+    throw new Error("The database blocked document creation. Run 20261204020000_harden_document_insert_rls.sql in the SQL Editor for the same Supabase project configured in .env.local, then refresh and try again.");
   }
   throwIfError(result.error);
   return mapDocument(result.data as DocumentRow, [], user);
