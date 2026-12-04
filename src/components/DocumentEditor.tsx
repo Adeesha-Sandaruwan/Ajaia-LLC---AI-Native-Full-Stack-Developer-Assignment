@@ -92,15 +92,24 @@ export function DocumentEditor({
 }) {
   const [title, setTitle] = useState(document.title);
   const cancelTitleBlur = useRef(false);
+  const lastEmittedContent = useRef<string | null>(null);
   const editor = useEditor({
     extensions: [StarterKit, Underline, Placeholder.configure({ placeholder: "Start writing your thoughts..." })],
     content: document.importHtml ?? document.content,
     editable: document.canEdit,
     immediatelyRender: false,
     editorProps: { attributes: { class: "document-prose", "aria-label": "Document content" } },
-    onUpdate: ({ editor: currentEditor }) => onChange(currentEditor.getJSON() as Record<string, unknown>),
+    onUpdate: ({ editor: currentEditor }) => {
+      const content = currentEditor.getJSON() as Record<string, unknown>;
+      const serializedContent = JSON.stringify(content);
+      if (serializedContent === lastEmittedContent.current) return;
+      lastEmittedContent.current = serializedContent;
+      onChange(content);
+    },
     onCreate: ({ editor: currentEditor }) => {
-      if (document.importHtml) onChange(currentEditor.getJSON() as Record<string, unknown>, true);
+      const content = currentEditor.getJSON() as Record<string, unknown>;
+      lastEmittedContent.current = JSON.stringify(content);
+      if (document.importHtml) onChange(content, true);
     },
   });
   useEffect(() => {
@@ -108,7 +117,10 @@ export function DocumentEditor({
     editor.setEditable(document.canEdit);
     const currentContent = JSON.stringify(editor.getJSON());
     const nextContent = JSON.stringify(document.content);
-    if (!document.importHtml && currentContent !== nextContent) editor.commands.setContent(document.content as never, { emitUpdate: false });
+    if (!document.importHtml && currentContent !== nextContent) {
+      lastEmittedContent.current = nextContent;
+      editor.commands.setContent(document.content as never, { emitUpdate: false });
+    }
   }, [editor, document.canEdit, document.content, document.importHtml]);
   const wordCount = useEditorState({
     editor,
