@@ -188,7 +188,8 @@ export default function Home() {
       });
       subscription = auth.data.subscription;
       void client.auth.getUser().then(({ data, error }) => {
-        if (error) setPageError(error.message);
+        const expectedNoSession = error?.name === "AuthSessionMissingError" || error?.message === "Auth session missing!";
+        if (error && !expectedNoSession) setPageError(error.message);
         setUser(data.user);
         setAuthReady(true);
       }).catch((error: unknown) => {
@@ -471,6 +472,7 @@ export default function Home() {
 
   const startDemo = () => {
     try { window.localStorage.setItem(DEMO_MODE_KEY, "true"); window.localStorage.setItem(DEMO_ACCOUNT_KEY, demoUserId); } catch { /* Demo mode remains available in this tab. */ }
+    setPageError("");
     setUser(null);
     setDocuments([]);
     setActiveId(null);

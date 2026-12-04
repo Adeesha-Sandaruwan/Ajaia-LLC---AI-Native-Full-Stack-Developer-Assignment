@@ -18,7 +18,7 @@ export function SignInScreen({ client, onDemo }: { client: SupabaseClient | null
     setError("");
     const { error: authError } = await client.auth.signInWithOtp({
       email: email.trim().toLowerCase(),
-      options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+      options: { emailRedirectTo: `${window.location.origin}/auth/confirm` },
     });
     if (authError) setError(explainEmailSendError(authError));
     else setSent(true);
