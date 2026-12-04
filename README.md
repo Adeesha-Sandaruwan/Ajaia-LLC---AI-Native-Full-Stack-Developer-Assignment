@@ -8,8 +8,8 @@ Requirements: Node.js 20.9 or newer. A Supabase project is optional for the no-l
 
 1. For a fresh Supabase project, run the SQL files in [`supabase/migrations`](./supabase/migrations) in filename order. If sharing is already set up, run the latest missing migrations: [`20261204020000_harden_document_insert_rls.sql`](./supabase/migrations/20261204020000_harden_document_insert_rls.sql) (if not already applied) and [`20261204030000_document_stretch_features.sql`](./supabase/migrations/20261204030000_document_stretch_features.sql). Use the SQL Editor for the same project configured in `.env.local`.
 2. Copy `.env.example` to `.env.local` and fill in the project URL and publishable key from the Supabase project settings. The publishable key is designed for client use; row-level security protects the database. Never put a Supabase secret/service-role key in a `NEXT_PUBLIC_` variable.
-3. In Supabase Auth URL Configuration, set the local Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/callback` and `http://localhost:3000/auth/confirm` as redirect URLs. Add the equivalent URLs for the deployed domain. Keep email confirmation enabled.
-4. In Supabase Auth > Email Templates, set the **Magic link** template link to `<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink">Sign in to Paper</a>`, and set the **Confirm signup** template link to `<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=signup">Confirm your Paper account</a>`. These token-hash links let the recipient accept an invitation in their own browser.
+3. In Supabase Auth URL Configuration, set the local Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/confirm` as an allowed redirect URL. For the deployed site, add `https://ajaia-llc-ai-native-full-stack-deve-peach.vercel.app/auth/confirm` too. You may also allow `/auth/callback` on both origins for older sign-in emails. Keep email confirmation enabled.
+4. In Supabase Auth > Email Templates, set the **Magic link** template link to `<a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&amp;type=magiclink">Sign in to Paper</a>`, and set the **Confirm signup** template link to `<a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&amp;type=signup">Confirm your Paper account</a>`. Use `RedirectTo` so the link follows the correct local or deployed app URL. These token-hash links let the recipient accept an invitation in their own browser.
 5. Install and start the app:
 
 ```bash
@@ -37,6 +37,6 @@ Run the checks with `npm run lint`, `npm test`, and `npm run build`.
 
 ## Deploy to Vercel
 
-Import the GitHub repository as a Next.js project. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in Vercel for the environments you deploy. Add the Vercel app's `/auth/callback` and `/auth/confirm` URLs to Supabase Auth's allowed redirects, and use the token-hash email templates described above. Configure SMTP in Supabase if reviewers need email at addresses outside the Supabase organization. The app requires no service-role key and uses Vercel's standard Next.js build (`npm run build`).
+Import the GitHub repository as a Next.js project. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in Vercel for the environments you deploy. Add the Vercel app's `/auth/confirm` URL to Supabase Auth's allowed redirects, and use the token-hash email templates described above. Configure SMTP in Supabase if reviewers need email at addresses outside the Supabase organization. The app requires no service-role key and uses Vercel's standard Next.js build (`npm run build`).
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for the architecture and scope decisions.
