@@ -6,16 +6,9 @@ import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import { loadDocuments, saveDocuments, type PersistedDocument, type StorageMode } from "@/lib/document-storage";
 
-type DocumentRecord = {
-  id: string;
-  title: string;
-  content: Record<string, unknown>;
-  updatedAt: number;
-  importHtml?: string;
-  ownerId: string;
-  sharedWith: string[];
-};
+type DocumentRecord = PersistedDocument;
 
 type DemoUser = { id: string; name: string; email: string; initials: string };
 
@@ -26,7 +19,6 @@ const DEMO_USERS: DemoUser[] = [
 ];
 const DEFAULT_USER_ID = DEMO_USERS[0].id;
 
-const STORAGE_KEY = "papertrail.documents.v1";
 const WORKSPACE_STORAGE_KEY = "papertrail.workspace-name.v1";
 const ACTIVE_USER_STORAGE_KEY = "papertrail.active-user.v1";
 const emptyContent = { type: "doc", content: [{ type: "paragraph" }] };
@@ -319,59 +311,58 @@ export default function Home() {
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
+  const [storageMode, setStorageMode] = useState<StorageMode>("indexeddb");
+  const [storageError, setStorageError] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      try {
-        const stored = window.localStorage.getItem(STORAGE_KEY);
-        const storedUserId = window.localStorage.getItem(ACTIVE_USER_STORAGE_KEY);
-        const loadedUserId = DEMO_USERS.some((user) => user.id === storedUserId) ? storedUserId as string : DEFAULT_USER_ID;
-        setActiveUserId(loadedUserId);
-        setWorkspaceName(window.localStorage.getItem(WORKSPACE_STORAGE_KEY) || "My workspace");
-        if (stored) {
-          const parsed: unknown = JSON.parse(stored);
-          if (Array.isArray(parsed)) {
-            const valid = parsed.filter((item): item is DocumentRecord =>
-              item && typeof item.id === "string" && typeof item.title === "string" && item.content && typeof item.content === "object",
-            ).map((document) => ({
-              ...document,
-              ownerId: DEMO_USERS.some((user) => user.id === document.ownerId) ? document.ownerId : DEFAULT_USER_ID,
-              sharedWith: Array.isArray(document.sharedWith)
-                ? document.sharedWith.filter((userId) => typeof userId === "string" && DEMO_USERS.some((user) => user.id === userId))
-                : [],
-            }));
-            setDocuments(valid);
-            setActiveId(valid.find((document) => document.ownerId === loadedUserId || document.sharedWith.includes(loadedUserId))?.id ?? null);
+      void (async () => {
+        try {
+          let storedUserId: string | null = null;
+          let storedWorkspaceName: string | null = null;
+          try {
+            storedUserId = window.localStorage.getItem(ACTIVE_USER_STORAGE_KEY);
+            storedWorkspaceName = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+          } catch {
+            setStorageError(true);
           }
+          const loadedUserId = DEMO_USERS.some((user) => user.id === storedUserId) ? storedUserId as string : DEFAULT_USER_ID;
+          setActiveUserId(loadedUserId);
+          setWorkspaceName(storedWorkspaceName || "My workspace");
+          const loaded = await loadDocuments(DEFAULT_USER_ID, DEMO_USERS.map((user) => user.id));
+          setDocuments(loaded.documents);
+          setActiveId(loaded.documents.find((document) => document.ownerId === loadedUserId || document.sharedWith.includes(loadedUserId))?.id ?? null);
+          setStorageMode(loaded.mode);
+        } catch {
+          setStorageError(true);
+        } finally {
+          setReady(true);
         }
-      } catch {
-        window.localStorage.removeItem(STORAGE_KEY);
-      } finally {
-        setReady(true);
-      }
+      })();
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    if (ready) {
-      const savedDocuments = documents.map((document) => {
-        const saved = { ...document };
-        delete saved.importHtml;
-        return saved;
-      });
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(savedDocuments));
-    }
+    if (ready) void saveDocuments(documents)
+      .then((mode) => { setStorageMode(mode); setStorageError(false); })
+      .catch(() => setStorageError(true));
   }, [documents, ready]);
 
   useEffect(() => {
-    if (ready) window.localStorage.setItem(WORKSPACE_STORAGE_KEY, workspaceName);
+    if (ready) {
+      try { window.localStorage.setItem(WORKSPACE_STORAGE_KEY, workspaceName); }
+      catch { /* Workspace labels are optional when browser storage is disabled. */ }
+    }
   }, [workspaceName, ready]);
 
   useEffect(() => {
-    if (ready) window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, activeUserId);
+    if (ready) {
+      try { window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, activeUserId); }
+      catch { /* Demo account selection falls back to the default account. */ }
+    }
   }, [activeUserId, ready]);
 
   const activeUser = DEMO_USERS.find((user) => user.id === activeUserId) ?? DEMO_USERS[0];
@@ -519,7 +510,9 @@ export default function Home() {
             <div className="breadcrumb"><span>{workspaceName}</span><span className="breadcrumb-slash">/</span><strong>{activeDocument?.title ?? "Documents"}</strong></div>
           </div>
           <div className="header-actions">
-            <span className="keyboard-hint">All changes saved locally</span>
+            <span className={`keyboard-hint ${storageError ? "storage-warning" : ""}`} aria-live="polite">
+              {storageError ? "Storage unavailable" : storageMode === "localstorage" ? "Saved in local storage" : "Saved in this browser"}
+            </span>
             <button className="header-import-button" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
               <span aria-hidden="true">↥</span>{uploading ? "Importing" : "Import"}
             </button>
