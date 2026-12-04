@@ -19,7 +19,11 @@ Open [http://localhost:3000](http://localhost:3000). To create a production buil
 - Rename a document by editing its title above the editor.
 - Edit rich text with bold, italic, underline, Heading 1, Heading 2, bulleted lists, and numbered lists.
 - Import `.txt` and `.md` files as new editable documents. Markdown headings, emphasis, and lists are converted into rich text; text files are split into readable paragraphs.
-- Reopen documents from the sidebar. Content and formatting are saved automatically in this browser using `localStorage` and remain available after refresh.
+- Reopen documents from the sidebar. Content and formatting are saved automatically in this browser and remain available after refresh.
+
+## Persistence
+
+Documents are stored in the browser's IndexedDB as TipTap JSON, which preserves rich-text structure and the owner and sharing list. On browsers without usable IndexedDB, the app falls back to `localStorage`. Existing documents from the earlier `localStorage` version are migrated to IndexedDB on first load. Data remains on the current browser and device; no external database account or network connection is needed.
 
 ## File import limits
 
@@ -30,5 +34,3 @@ The importer accepts `.txt` and `.md` files up to 5 MB. Other file types are not
 The sidebar account selector switches between three seeded demo accounts: Adeesha Sandaruwan, Maya Chen, and Jordan Lee. As a document owner, use **Share** to grant either other account edit access. Switch to that account to find the document under **Shared with me** and open or edit it. The owner can remove access from the same dialog.
 
 This is a lightweight local demo: account selection and access lists are stored in the current browser. It does not provide real authentication or cross-device sharing.
-
-Documents are local to the current browser profile and device. This first feature does not include accounts, cloud sync, collaboration, or sharing; persistence and sharing across users are separate assignment capabilities.
