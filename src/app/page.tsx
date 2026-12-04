@@ -301,7 +301,12 @@ export default function Home() {
   const grantAccess = async (email: string, permission: Permission) => {
     if (!client || !user || !activeDocument) throw new Error("Sign in again to change sharing.");
     await setPersonAccess(client, activeDocument.id, email, permission, user.id);
+    const { error } = await client.auth.signInWithOtp({
+      email,
+      options: { emailRedirectTo: `${window.location.origin}/auth/confirm` },
+    });
     await refreshDocuments();
+    if (error) throw new Error(`Access was granted, but the invitation email could not be sent. Share the app URL with them to sign in. ${error.message}`);
   };
   const revokeAccess = async (email: string) => {
     if (!client || !user || !activeDocument) throw new Error("Sign in again to change sharing.");

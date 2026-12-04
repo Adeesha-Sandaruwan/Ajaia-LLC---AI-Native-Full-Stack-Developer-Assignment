@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Link2, LockKeyhole, Plus, UserRound, X } from "lucide-react";
 import type { Permission, PublicPermission, RemoteDocument } from "@/lib/sharing-service";
 
@@ -36,6 +36,20 @@ export function ShareDialog({
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState(false);
   const [toast, setToast] = useState("");
+  const toastTimeout = useRef<number | null>(null);
+
+  const showToast = (text: string) => {
+    if (toastTimeout.current !== null) window.clearTimeout(toastTimeout.current);
+    setToast(text);
+    toastTimeout.current = window.setTimeout(() => {
+      setToast("");
+      toastTimeout.current = null;
+    }, 3200);
+  };
+
+  useEffect(() => () => {
+    if (toastTimeout.current !== null) window.clearTimeout(toastTimeout.current);
+  }, []);
 
   const runAction = async (action: () => Promise<void>, successMessage: string) => {
     setBusy(true);
@@ -43,8 +57,7 @@ export function ShareDialog({
     try {
       await action();
       setMessage("");
-      setToast(successMessage);
-      window.setTimeout(() => setToast(""), 3200);
+      showToast(successMessage);
     }
     catch (error) { setMessage(error instanceof Error ? error.message : "Could not update sharing."); }
     finally { setBusy(false); }
@@ -55,7 +68,7 @@ export function ShareDialog({
     const normalized = email.trim().toLowerCase();
     if (!emailPattern.test(normalized)) { setMessage("Enter a valid email address."); return; }
     if (normalized === userEmail.toLowerCase()) { setMessage("You already own this document."); return; }
-    await runAction(() => onGrant(normalized, permission), `Access granted to ${normalized}. They can sign in with this email to open the document.`);
+    await runAction(() => onGrant(normalized, permission), `Invitation sent to ${normalized}. They can open this document after signing in.`);
     setEmail("");
   };
 
@@ -63,8 +76,7 @@ export function ShareDialog({
     try {
       await navigator.clipboard.writeText(linkUrl);
       setCopied(true);
-      setToast("Link copied. Anyone with it can open this document.");
-      window.setTimeout(() => setToast(""), 3200);
+      showToast("Link copied. Anyone with it can open this document.");
     } catch {
       setMessage("Could not copy the link. Copy it from the address bar instead.");
     }
@@ -120,7 +132,7 @@ export function ShareDialog({
         {document.publicPermission !== "restricted" && <select aria-label="Link access permission" className="person-permission-select link-permission-select" value={document.publicPermission} disabled={busy} onChange={(event) => void runAction(() => onLinkPermissionChange(event.target.value as PublicPermission), `Anyone with the link can ${event.target.value === "editor" ? "edit" : "view"}.`)}><option value="viewer">Viewer</option><option value="editor">Editor</option></select>}
       </div>
       <footer className="share-dialog-footer">
-        <p className="share-demo-note">People added by email can sign in with that address to open this document. Link access works for anyone who has the copied link.</p>
+        <p className="share-demo-note">People added by email receive a sign-in link. They must sign in with that address to open this document. Link access works for anyone who has the copied link.</p>
         <div className="share-footer-actions">
           {document.publicPermission !== "restricted" && <button className="copy-share-link-button" onClick={() => void copyLink()}>{copied ? <Check size={14} /> : <Copy size={14} />}{copied ? "Copied" : "Copy link"}</button>}
           <button className="share-done-button" onClick={onClose}>Done</button>
