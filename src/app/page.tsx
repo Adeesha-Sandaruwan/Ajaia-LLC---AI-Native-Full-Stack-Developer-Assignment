@@ -1,15 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
+import DOMPurify from "dompurify";
+import { marked } from "marked";
 
 type DocumentRecord = {
   id: string;
   title: string;
   content: Record<string, unknown>;
   updatedAt: number;
+  importHtml?: string;
 };
 
 const STORAGE_KEY = "papertrail.documents.v1";
@@ -23,6 +26,16 @@ function newDocument(): DocumentRecord {
     content: emptyContent,
     updatedAt: Date.now(),
   };
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character] ?? character);
 }
 
 function ToolbarButton({
@@ -107,12 +120,12 @@ function DocumentEditor({
   onRename,
 }: {
   document: DocumentRecord;
-  onContentChange: (content: Record<string, unknown>) => void;
+  onContentChange: (content: Record<string, unknown>, importComplete?: boolean) => void;
   onRename: (title: string) => void;
 }) {
   const editor = useEditor({
     extensions: [StarterKit, Underline],
-    content: document.content,
+    content: document.importHtml ?? document.content,
     immediatelyRender: false,
     editorProps: {
       attributes: {
@@ -121,6 +134,9 @@ function DocumentEditor({
       },
     },
     onUpdate: ({ editor: currentEditor }) => onContentChange(currentEditor.getJSON() as Record<string, unknown>),
+    onCreate: ({ editor: currentEditor }) => {
+      if (document.importHtml) onContentChange(currentEditor.getJSON() as Record<string, unknown>, true);
+    },
   });
   const [title, setTitle] = useState(document.title);
 
@@ -181,6 +197,9 @@ export default function Home() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [workspaceName, setWorkspaceName] = useState("My workspace");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -208,7 +227,14 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (ready) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(documents));
+    if (ready) {
+      const savedDocuments = documents.map((document) => {
+        const saved = { ...document };
+        delete saved.importHtml;
+        return saved;
+      });
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(savedDocuments));
+    }
   }, [documents, ready]);
 
   useEffect(() => {
@@ -221,6 +247,46 @@ export default function Home() {
     const document = newDocument();
     setDocuments((current) => [document, ...current]);
     setActiveId(document.id);
+  }, []);
+
+  const importFile = useCallback(async (file: File) => {
+    setUploadError("");
+    const isMarkdown = file.name.toLowerCase().endsWith(".md");
+    const isText = file.name.toLowerCase().endsWith(".txt");
+    if (!isMarkdown && !isText) {
+      setUploadError("Choose a .txt or .md file to import.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError("This file is larger than 5 MB. Choose a smaller text or Markdown file.");
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const source = await file.text();
+      if (!source.trim()) throw new Error("This file is empty. Choose a file with some text to import.");
+
+      const html = isMarkdown
+        ? DOMPurify.sanitize(await marked.parse(source, { async: false, gfm: true }), { USE_PROFILES: { html: true } })
+        : source.replace(/\r\n?/g, "\n").split(/\n{2,}/).map((paragraph) =>
+            `<p>${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`,
+          ).join("");
+
+      const importedDocument: DocumentRecord = {
+        ...newDocument(),
+        title: file.name.replace(/\.(txt|md)$/i, "").trim() || "Untitled document",
+        importHtml: html,
+      };
+      setDocuments((current) => [importedDocument, ...current]);
+      setActiveId(importedDocument.id);
+      setMobileNavOpen(false);
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "We couldn’t read that file. Try another .txt or .md file.");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
   }, []);
 
   useEffect(() => {
@@ -268,6 +334,10 @@ export default function Home() {
         <button className="new-document-button" onClick={() => { createDocument(); setMobileNavOpen(false); }}>
           <span className="plus-icon">＋</span> New document <span className="shortcut">⌘ N</span>
         </button>
+        <button className="import-document-button" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+          <span className="upload-icon" aria-hidden="true">↥</span>{uploading ? "Importing file…" : "Import a file"}
+        </button>
+        <p className="upload-helper">.txt or .md · up to 5 MB</p>
         <div className="sidebar-section-heading"><span>YOUR DOCUMENTS</span><span className="document-count">{documents.length}</span></div>
         <nav className="document-list" aria-label="Your documents">
           {documents.map((document) => (
@@ -296,8 +366,29 @@ export default function Home() {
             <button className="mobile-menu-button" aria-label="Open workspace navigation" onClick={() => setMobileNavOpen(true)}><span>☰</span></button>
             <div className="breadcrumb"><span>{workspaceName}</span><span className="breadcrumb-slash">/</span><strong>{activeDocument?.title ?? "Documents"}</strong></div>
           </div>
-          <div className="header-actions"><span className="keyboard-hint">All changes saved locally</span><div className="header-avatar">A</div></div>
+          <div className="header-actions">
+            <span className="keyboard-hint">All changes saved locally</span>
+            <button className="header-import-button" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+              <span aria-hidden="true">↥</span>{uploading ? "Importing" : "Import"}
+            </button>
+            <div className="header-avatar">A</div>
+          </div>
         </header>
+
+        <input
+          ref={fileInputRef}
+          className="visually-hidden-input"
+          type="file"
+          accept=".txt,.md,text/plain,text/markdown"
+          aria-label="Choose a text or Markdown file to import"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void importFile(file);
+            event.target.value = "";
+          }}
+        />
+
+        {uploadError && <div className="upload-error" role="alert"><span aria-hidden="true">!</span>{uploadError}<button aria-label="Dismiss import error" onClick={() => setUploadError("")}>×</button></div>}
 
         {!ready ? (
           <div className="welcome-state"><div className="welcome-icon">✎</div><p>Opening your workspace…</p></div>
@@ -305,7 +396,10 @@ export default function Home() {
           <div className="editor-layout" key={activeDocument.id}>
             <DocumentEditor
               document={activeDocument}
-              onContentChange={(content) => updateDocument(activeDocument.id, { content })}
+              onContentChange={(content, importComplete) => updateDocument(activeDocument.id, {
+                content,
+                ...(importComplete ? { importHtml: undefined } : {}),
+              })}
               onRename={(title) => updateDocument(activeDocument.id, { title })}
             />
           </div>
@@ -315,7 +409,11 @@ export default function Home() {
             <p className="welcome-eyebrow">A clear space to think</p>
             <h1>Your ideas start here.</h1>
             <p className="welcome-description">Create a document and get your thoughts down. Everything saves automatically on this device.</p>
-            <button className="welcome-button" onClick={createDocument}><span>＋</span> Create your first document</button>
+            <div className="welcome-actions">
+              <button className="welcome-button" onClick={createDocument}><span>＋</span> Create a document</button>
+              <button className="welcome-button welcome-import-button" onClick={() => fileInputRef.current?.click()} disabled={uploading}><span>↥</span> {uploading ? "Importing…" : "Import a file"}</button>
+            </div>
+            <p className="upload-format-note">Bring in a .txt or .md file · up to 5 MB</p>
           </div>
         )}
       </section>
