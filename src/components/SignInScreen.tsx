@@ -1,0 +1,53 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import Link from "next/link";
+
+export function SignInScreen({ client }: { client: SupabaseClient | null }) {
+  const [email, setEmail] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState("");
+
+  const signIn = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!client) return;
+    setSending(true);
+    setError("");
+    const { error: authError } = await client.auth.signInWithOtp({
+      email: email.trim().toLowerCase(),
+      options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+    });
+    if (authError) setError(authError.message);
+    else setSent(true);
+    setSending(false);
+  };
+
+  return <main className="auth-shell">
+    <section className="auth-card">
+      <Link className="brand auth-brand" href="/"><span className="brand-mark"><span /></span><span>paper<span className="brand-period">.</span></span></Link>
+      <p className="welcome-eyebrow">YOUR IDEAS, TOGETHER</p>
+      <h1>Sign in to your workspace.</h1>
+      <p className="auth-description">Use your email to get a secure sign-in link. Share documents with people by their real email address.</p>
+      {sent ? <div className="auth-success" role="status"><span>✉</span><div><strong>Check your inbox</strong><p>A sign-in link is on its way to {email.trim().toLowerCase()}.</p></div></div> : <form className="auth-form" onSubmit={signIn}>
+        <label htmlFor="auth-email">Email address</label>
+        <input id="auth-email" type="email" autoComplete="email" placeholder="you@example.com" required value={email} onChange={(event) => setEmail(event.target.value)} />
+        <button className="auth-submit" disabled={sending || !client}>{sending ? "Sending link…" : "Continue with email"}</button>
+        {error && <p className="auth-error" role="alert">{error}</p>}
+      </form>}
+      <p className="auth-footnote">A new account is created automatically the first time you sign in.</p>
+    </section>
+  </main>;
+}
+
+export function SetupScreen() {
+  return <main className="auth-shell"><section className="auth-card setup-card">
+    <Link className="brand auth-brand" href="/"><span className="brand-mark"><span /></span><span>paper<span className="brand-period">.</span></span></Link>
+    <p className="welcome-eyebrow">ONE LAST SETUP STEP</p>
+    <h1>Connect your workspace.</h1>
+    <p className="auth-description">Real accounts and sharing need a Supabase project. Add its URL and publishable key to your deployment environment to enable sign-in, document storage, and link access.</p>
+    <pre className="setup-env"><code>NEXT_PUBLIC_SUPABASE_URL=…{"\n"}NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=…</code></pre>
+    <p className="auth-footnote">Run the SQL migration in <code>supabase/migrations</code> before signing in. External email sign-in links require custom SMTP in Supabase.</p>
+  </section></main>;
+}

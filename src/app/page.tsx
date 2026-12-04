@@ -1,413 +1,282 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import Underline from "@tiptap/extension-underline";
+import Link from "next/link";
+import type { User } from "@supabase/supabase-js";
+import {
+  AlignLeft,
+  AlertCircle,
+  Check,
+  ChevronRight,
+  Clock3,
+  FileText,
+  FolderOpen,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+  Share2,
+  Upload,
+  X,
+} from "lucide-react";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import { loadDocuments, saveDocuments, type PersistedDocument, type StorageMode } from "@/lib/document-storage";
+import { DocumentEditor } from "@/components/DocumentEditor";
+import { ShareDialog } from "@/components/ShareDialog";
+import { SetupScreen, SignInScreen } from "@/components/SignInScreen";
+import { createSupabaseBrowserClient, hasSupabaseConfig } from "@/lib/supabase/client";
+import { loadDocuments as loadLocalDocuments } from "@/lib/document-storage";
+import {
+  createRemoteDocument,
+  listDocuments,
+  saveRemoteDocument,
+  setLinkAccess,
+  setPersonAccess,
+  type Permission,
+  type PublicPermission,
+  type RemoteDocument,
+} from "@/lib/sharing-service";
 
-type DocumentRecord = PersistedDocument;
-
-type DemoUser = { id: string; name: string; email: string; initials: string };
-
-const DEMO_USERS: DemoUser[] = [
-  { id: "adeesha", name: "Adeesha Sandaruwan", email: "adeesha@example.com", initials: "AS" },
-  { id: "maya", name: "Maya Chen", email: "maya@example.com", initials: "MC" },
-  { id: "jordan", name: "Jordan Lee", email: "jordan@example.com", initials: "JL" },
-];
-const DEFAULT_USER_ID = DEMO_USERS[0].id;
-
-const WORKSPACE_STORAGE_KEY = "papertrail.workspace-name.v1";
-const ACTIVE_USER_STORAGE_KEY = "papertrail.active-user.v1";
 const emptyContent = { type: "doc", content: [{ type: "paragraph" }] };
-
-function newDocument(ownerId: string): DocumentRecord {
-  return {
-    id: crypto.randomUUID(),
-    title: "Untitled document",
-    content: emptyContent,
-    updatedAt: Date.now(),
-    ownerId,
-    sharedWith: [],
-  };
-}
+const demoAccountIds = ["adeesha", "maya", "jordan"];
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[character] ?? character);
 }
 
-function ToolbarButton({
-  label,
-  active = false,
-  disabled = false,
-  onClick,
-  children,
-}: {
-  label: string;
-  active?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      aria-pressed={active}
-      disabled={disabled}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={onClick}
-      className={`toolbar-button ${active ? "toolbar-button-active" : ""}`}
-    >
-      {children}
-    </button>
-  );
+function getDocumentPreview(content: Record<string, unknown>) {
+  const text: string[] = [];
+  const collect = (value: unknown) => {
+    if (!value || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+      value.forEach(collect);
+      return;
+    }
+    const node = value as Record<string, unknown>;
+    if (typeof node.text === "string") text.push(node.text);
+    if (Array.isArray(node.content)) node.content.forEach(collect);
+  };
+  collect(content);
+  return text.join(" ").trim();
 }
 
-function EditorToolbar({ editor }: { editor: Editor }) {
-  const marks = useEditorState({
-    editor,
-    selector: ({ editor: currentEditor }) => ({
-      bold: currentEditor.isActive("bold"),
-      italic: currentEditor.isActive("italic"),
-      underline: currentEditor.isActive("underline"),
-      h1: currentEditor.isActive("heading", { level: 1 }),
-      h2: currentEditor.isActive("heading", { level: 2 }),
-      bullet: currentEditor.isActive("bulletList"),
-      ordered: currentEditor.isActive("orderedList"),
-    }),
-  });
-
-  return (
-    <div className="toolbar" role="toolbar" aria-label="Text formatting">
-      <div className="toolbar-group">
-        <select
-          aria-label="Text style"
-          className="style-select"
-          value={marks.h1 ? "heading-1" : marks.h2 ? "heading-2" : "paragraph"}
-          onChange={(event) => {
-            const value = event.target.value;
-            if (value === "paragraph") editor.chain().focus().setParagraph().run();
-            else editor.chain().focus().toggleHeading({ level: value === "heading-1" ? 1 : 2 }).run();
-          }}
-        >
-          <option value="paragraph">Normal text</option>
-          <option value="heading-1">Heading 1</option>
-          <option value="heading-2">Heading 2</option>
-        </select>
-      </div>
-      <span className="toolbar-divider" />
-      <div className="toolbar-group">
-        <ToolbarButton label="Bold" active={marks.bold} onClick={() => editor.chain().focus().toggleBold().run()}><b>B</b></ToolbarButton>
-        <ToolbarButton label="Italic" active={marks.italic} onClick={() => editor.chain().focus().toggleItalic().run()}><i>I</i></ToolbarButton>
-        <ToolbarButton label="Underline" active={marks.underline} onClick={() => editor.chain().focus().toggleUnderline().run()}><u>U</u></ToolbarButton>
-      </div>
-      <span className="toolbar-divider" />
-      <div className="toolbar-group">
-        <ToolbarButton label="Bulleted list" active={marks.bullet} onClick={() => editor.chain().focus().toggleBulletList().run()}><span className="list-icon">•≡</span></ToolbarButton>
-        <ToolbarButton label="Numbered list" active={marks.ordered} onClick={() => editor.chain().focus().toggleOrderedList().run()}><span className="list-icon">1≡</span></ToolbarButton>
-      </div>
-    </div>
-  );
+function editedLabel(timestamp: number) {
+  const elapsed = Math.max(0, Date.now() - timestamp);
+  if (elapsed < 60_000) return "Edited just now";
+  if (elapsed < 60 * 60_000) return `Edited ${Math.floor(elapsed / 60_000)}m ago`;
+  if (elapsed < 24 * 60 * 60_000) return `Edited ${Math.floor(elapsed / (60 * 60_000))}h ago`;
+  return `Edited ${new Date(timestamp).toLocaleDateString([], { month: "short", day: "numeric" })}`;
 }
 
 function DocumentNavItem({
   document,
   active,
   detail,
+  collapsed,
+  canShare,
   onClick,
+  onShare,
 }: {
-  document: DocumentRecord;
+  document: RemoteDocument;
   active: boolean;
   detail: string;
+  collapsed: boolean;
+  canShare: boolean;
   onClick: () => void;
+  onShare: () => void;
 }) {
-  return (
-    <button
-      onClick={onClick}
-      className={`document-nav-item ${active ? "document-nav-item-active" : ""}`}
-      aria-current={active ? "page" : undefined}
-    >
-      <span className="file-icon" aria-hidden="true"><span /></span>
+  return <div className={`document-nav-wrap ${active ? "document-nav-wrap-active" : ""}`}>
+    <button onClick={onClick} className="document-nav-item" aria-current={active ? "page" : undefined} title={collapsed ? document.title : undefined}>
+      <FileText size={17} strokeWidth={1.7} aria-hidden="true" />
       <span className="nav-document-copy"><span className="nav-document-title">{document.title}</span><span className="nav-document-date">{detail}</span></span>
     </button>
-  );
+    {canShare && !collapsed && <button className="nav-share-action" onClick={onShare} aria-label={`Share ${document.title}`} title="Share document"><Share2 size={14} /></button>}
+  </div>;
 }
 
-function ShareDialog({
-  document,
-  owner,
-  users,
-  onGrant,
-  onRevoke,
-  onClose,
-}: {
-  document: DocumentRecord;
-  owner: DemoUser;
-  users: DemoUser[];
-  onGrant: (userId: string) => void;
-  onRevoke: (userId: string) => void;
-  onClose: () => void;
-}) {
-  const eligibleUsers = users.filter((user) => user.id !== document.ownerId && !document.sharedWith.includes(user.id));
-  const [selectedUserId, setSelectedUserId] = useState("");
-
-  return (
-    <div className="share-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="share-dialog" role="dialog" aria-modal="true" aria-labelledby="share-dialog-title">
-        <header className="share-dialog-header">
-          <div><p className="share-eyebrow">DOCUMENT ACCESS</p><h2 id="share-dialog-title">Share “{document.title}”</h2></div>
-          <button className="share-close-button" aria-label="Close sharing dialog" onClick={onClose}>×</button>
-        </header>
-        <p className="share-description">Add a demo account to this document. Shared people can open and edit it in this browser.</p>
-
-        <div className="share-people-list">
-          <div className="share-person-row">
-            <span className="person-avatar">{owner.initials}</span>
-            <span className="person-copy"><strong>{owner.name}</strong><span>{owner.email}</span></span>
-            <span className="access-badge owner-badge">Owner</span>
-          </div>
-          {document.sharedWith.map((userId) => {
-            const user = users.find((candidate) => candidate.id === userId);
-            if (!user) return null;
-            return (
-              <div className="share-person-row" key={user.id}>
-                <span className="person-avatar person-avatar-shared">{user.initials}</span>
-                <span className="person-copy"><strong>{user.name}</strong><span>{user.email}</span></span>
-                <span className="access-badge">Can edit</span>
-                <button className="remove-access-button" onClick={() => onRevoke(user.id)}>Remove</button>
-              </div>
-            );
-          })}
-          {document.sharedWith.length === 0 && <p className="no-shares-yet">Only you have access right now.</p>}
-        </div>
-
-        {eligibleUsers.length > 0 ? (
-          <form className="add-person-form" onSubmit={(event) => {
-            event.preventDefault();
-            if (selectedUserId) {
-              onGrant(selectedUserId);
-              setSelectedUserId("");
-            }
-          }}>
-            <label htmlFor="share-user-select">Give access to</label>
-            <div className="add-person-controls">
-              <select id="share-user-select" value={selectedUserId} onChange={(event) => setSelectedUserId(event.target.value)}>
-                <option value="">Choose a demo account</option>
-                {eligibleUsers.map((user) => <option value={user.id} key={user.id}>{user.name} · {user.email}</option>)}
-              </select>
-              <button className="grant-access-button" type="submit" disabled={!selectedUserId}>Share</button>
-            </div>
-          </form>
-        ) : (
-          <p className="all-shared-note">All demo accounts already have access.</p>
-        )}
-        <p className="share-demo-note">Demo sharing is stored in this browser. Switch accounts from the sidebar to view shared access.</p>
-      </section>
-    </div>
-  );
-}
-
-function DocumentEditor({
-  document,
-  owner,
-  currentUserId,
-  onContentChange,
-  onRename,
-  onOpenShare,
-}: {
-  document: DocumentRecord;
-  owner: DemoUser;
-  currentUserId: string;
-  onContentChange: (content: Record<string, unknown>, importComplete?: boolean) => void;
-  onRename: (title: string) => void;
-  onOpenShare: () => void;
-}) {
-  const editor = useEditor({
-    extensions: [StarterKit, Underline],
-    content: document.importHtml ?? document.content,
-    immediatelyRender: false,
-    editorProps: {
-      attributes: {
-        class: "document-prose",
-        "aria-label": "Document content",
-      },
-    },
-    onUpdate: ({ editor: currentEditor }) => onContentChange(currentEditor.getJSON() as Record<string, unknown>),
-    onCreate: ({ editor: currentEditor }) => {
-      if (document.importHtml) onContentChange(currentEditor.getJSON() as Record<string, unknown>, true);
-    },
-  });
-  const [title, setTitle] = useState(document.title);
-
-  const commitTitle = () => {
-    const nextTitle = title.trim() || "Untitled document";
-    setTitle(nextTitle);
-    onRename(nextTitle);
-  };
-
-  if (!editor) return <div className="editor-loading" aria-label="Loading editor" />;
-
-  return (
-    <>
-      <div className="document-topbar">
-        <div className="title-wrap">
-          <input
-            aria-label="Document title"
-            className="document-title"
-            value={title}
-            maxLength={120}
-            onChange={(event) => setTitle(event.target.value)}
-            onBlur={commitTitle}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-              if (event.key === "Escape") {
-                setTitle(document.title);
-                event.currentTarget.blur();
-              }
-            }}
-          />
-          <div className="document-meta">{document.ownerId === currentUserId ? <><span>Owned by you</span><span className="meta-dot">·</span><span>{document.sharedWith.length ? `Shared with ${document.sharedWith.length}` : "Private"}</span></> : <><span>Shared by {owner.name}</span><span className="meta-dot">·</span><span>Can edit</span></>}</div>
-        </div>
-        <div className="document-actions">
-          <div className="save-status"><span className="saved-check">✓</span> Saved on this device</div>
-          {document.ownerId === currentUserId && <button className="share-document-button" onClick={onOpenShare}><span aria-hidden="true">↗</span> Share{document.sharedWith.length > 0 && <span className="share-count">{document.sharedWith.length}</span>}</button>}
-        </div>
-      </div>
-      <EditorToolbar editor={editor} />
-      <div className="paper-scroll">
-        <div className="paper">
-          <EditorContent editor={editor} />
-        </div>
-      </div>
-    </>
-  );
-}
-
-function formatDate(timestamp: number) {
-  const date = new Date(timestamp);
-  const today = new Date();
-  if (date.toDateString() === today.toDateString()) {
-    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  }
-  return date.toLocaleDateString([], { month: "short", day: "numeric" });
+function DocumentCard({ document, owned, onOpen, index }: { document: RemoteDocument; owned: boolean; onOpen: () => void; index: number }) {
+  const preview = getDocumentPreview(document.content);
+  const initials = document.ownerEmail.slice(0, 2).toUpperCase() || "U";
+  return <button className="document-card" onClick={onOpen} style={{ animationDelay: `${index * 55}ms` }}>
+    <span className="document-card-preview" aria-hidden="true">
+      <span className="preview-paper">
+        <span className="preview-heading" />
+        <span className="preview-line preview-line-long" />
+        <span className="preview-line" />
+        <span className="preview-line preview-line-short" />
+        <span className="preview-snippet">{preview || "A blank page, ready for your next idea."}</span>
+      </span>
+    </span>
+    <span className="document-card-info">
+      <span className="document-card-title">{document.title}</span>
+      <span className="document-card-edited"><Clock3 size={13} aria-hidden="true" />{editedLabel(document.updatedAt)}</span>
+      <span className="document-card-footer">
+        <span className={`owner-avatar ${owned ? "owner-avatar-self" : ""}`} aria-label={owned ? "Owned by you" : `Owned by ${document.ownerEmail}`}>{initials}</span>
+        <span className={`ownership-badge ${owned ? "ownership-badge-owned" : ""}`}>{owned ? "Owned" : "Shared"}</span>
+      </span>
+    </span>
+    <ChevronRight className="document-card-arrow" size={17} aria-hidden="true" />
+  </button>;
 }
 
 export default function Home() {
-  const [documents, setDocuments] = useState<DocumentRecord[]>([]);
+  const client = useMemo(() => createSupabaseBrowserClient(), []);
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [documents, setDocuments] = useState<RemoteDocument[]>([]);
+  const [dirtyDocumentIds, setDirtyDocumentIds] = useState<Set<string>>(() => new Set());
+  const [saveStatus, setSaveStatus] = useState("Saved to your account");
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [activeUserId, setActiveUserId] = useState(DEFAULT_USER_ID);
   const [workspaceName, setWorkspaceName] = useState("My workspace");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [dashboardOpen, setDashboardOpen] = useState(true);
+  const [documentFilter, setDocumentFilter] = useState<"all" | "owned" | "shared">("all");
+  const [documentSearch, setDocumentSearch] = useState("");
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
-  const [storageMode, setStorageMode] = useState<StorageMode>("indexeddb");
-  const [storageError, setStorageError] = useState(false);
+  const [loadingDocuments, setLoadingDocuments] = useState(false);
+  const [pageError, setPageError] = useState("");
+  const [localDrafts, setLocalDrafts] = useState<Array<{ id: string; title: string; content: Record<string, unknown>; updatedAt: number }>>([]);
+  const [localDraftsImported, setLocalDraftsImported] = useState(false);
+  const [importingLocalDrafts, setImportingLocalDrafts] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [ready, setReady] = useState(false);
+  const documentsRef = useRef(documents);
 
+  useEffect(() => { documentsRef.current = documents; }, [documents]);
   useEffect(() => {
+    let subscription: { unsubscribe: () => void } | undefined;
     const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          let storedUserId: string | null = null;
-          let storedWorkspaceName: string | null = null;
-          try {
-            storedUserId = window.localStorage.getItem(ACTIVE_USER_STORAGE_KEY);
-            storedWorkspaceName = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
-          } catch {
-            setStorageError(true);
-          }
-          const loadedUserId = DEMO_USERS.some((user) => user.id === storedUserId) ? storedUserId as string : DEFAULT_USER_ID;
-          setActiveUserId(loadedUserId);
-          setWorkspaceName(storedWorkspaceName || "My workspace");
-          const loaded = await loadDocuments(DEFAULT_USER_ID, DEMO_USERS.map((user) => user.id));
-          setDocuments(loaded.documents);
-          setActiveId(loaded.documents.find((document) => document.ownerId === loadedUserId || document.sharedWith.includes(loadedUserId))?.id ?? null);
-          setStorageMode(loaded.mode);
-        } catch {
-          setStorageError(true);
-        } finally {
-          setReady(true);
-        }
-      })();
+      try { setWorkspaceName(window.localStorage.getItem("papertrail.workspace-name.v1") || "My workspace"); }
+      catch { /* Workspace names are optional when browser storage is disabled. */ }
+      if (!client) { setAuthReady(true); return; }
+      const auth = client.auth.onAuthStateChange((_event, session) => {
+        setUser(session?.user ?? null);
+        setAuthReady(true);
+      });
+      subscription = auth.data.subscription;
+      void client.auth.getUser().then(({ data, error }) => {
+        if (error) setPageError(error.message);
+        setUser(data.user);
+        setAuthReady(true);
+      }).catch((error: unknown) => {
+        setPageError(error instanceof Error ? error.message : "Could not check your sign-in session.");
+        setAuthReady(true);
+      });
     }, 0);
+    return () => { window.clearTimeout(timer); subscription?.unsubscribe(); };
+  }, [client]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem("papertrail.workspace-name.v1", workspaceName); }
+    catch { /* Workspace naming does not affect document access. */ }
+  }, [workspaceName]);
+
+  useEffect(() => {
+    if (!client || !user) {
+      const timer = window.setTimeout(() => { setDocuments([]); setActiveId(null); setLoadingDocuments(false); }, 0);
+      return () => window.clearTimeout(timer);
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setLoadingDocuments(true);
+      setPageError("");
+      void Promise.all([
+        listDocuments(client, user),
+        loadLocalDocuments("adeesha", demoAccountIds),
+      ]).then(([remoteDocuments, oldLocalDocuments]) => {
+        if (!active) return;
+        setDocuments(remoteDocuments);
+        setActiveId((current) => remoteDocuments.some((document) => document.id === current) ? current : remoteDocuments[0]?.id ?? null);
+        setLocalDrafts(oldLocalDocuments.documents);
+        try { setLocalDraftsImported(window.localStorage.getItem(`papertrail.remote-imported.${user.id}`) === "true"); }
+        catch { setLocalDraftsImported(false); }
+      }).catch((error: unknown) => {
+        if (active) setPageError(error instanceof Error ? error.message : "Could not load your documents.");
+      }).finally(() => { if (active) setLoadingDocuments(false); });
+    }, 0);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [client, user]);
+
+  useEffect(() => {
+    if (!client || !user || loadingDocuments || dirtyDocumentIds.size === 0) return;
+    const dirtyDocuments = documents.filter((document) => dirtyDocumentIds.has(document.id) && document.canEdit && !document.importHtml);
+    if (dirtyDocuments.length === 0) return;
+    const savedVersions = new Map(dirtyDocuments.map((document) => [document.id, document.updatedAt]));
+    const timer = window.setTimeout(() => {
+      setSaveStatus("Saving changes…");
+      void Promise.all(dirtyDocuments.map((document) => saveRemoteDocument(client, document)))
+        .then(() => {
+          const newestDocuments = documentsRef.current;
+          const unchangedIds = [...savedVersions].filter(([id, updatedAt]) => newestDocuments.find((document) => document.id === id)?.updatedAt === updatedAt).map(([id]) => id);
+          setDirtyDocumentIds((current) => {
+            const next = new Set(current);
+            unchangedIds.forEach((id) => next.delete(id));
+            return next;
+          });
+          setSaveStatus(unchangedIds.length === dirtyDocuments.length ? "Saved to your account" : "Saving newer changes…");
+        })
+        .catch((error: unknown) => {
+          setSaveStatus("Couldn’t save changes");
+          setPageError(error instanceof Error ? error.message : "Changes could not be saved. Check your connection and try again.");
+        });
+    }, 750);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [client, user, documents, dirtyDocumentIds, loadingDocuments]);
 
-  useEffect(() => {
-    if (ready) void saveDocuments(documents)
-      .then((mode) => { setStorageMode(mode); setStorageError(false); })
-      .catch(() => setStorageError(true));
-  }, [documents, ready]);
-
-  useEffect(() => {
-    if (ready) {
-      try { window.localStorage.setItem(WORKSPACE_STORAGE_KEY, workspaceName); }
-      catch { /* Workspace labels are optional when browser storage is disabled. */ }
-    }
-  }, [workspaceName, ready]);
-
-  useEffect(() => {
-    if (ready) {
-      try { window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, activeUserId); }
-      catch { /* Demo account selection falls back to the default account. */ }
-    }
-  }, [activeUserId, ready]);
-
-  const activeUser = DEMO_USERS.find((user) => user.id === activeUserId) ?? DEMO_USERS[0];
+  const activeUserId = user?.id ?? "";
+  const currentEmail = user?.email?.trim().toLowerCase() ?? "";
   const ownedDocuments = useMemo(() => documents.filter((document) => document.ownerId === activeUserId), [documents, activeUserId]);
-  const sharedDocuments = useMemo(() => documents.filter((document) => document.ownerId !== activeUserId && document.sharedWith.includes(activeUserId)), [documents, activeUserId]);
-  const accessibleDocuments = useMemo(() => [...ownedDocuments, ...sharedDocuments], [ownedDocuments, sharedDocuments]);
-  const activeDocument = useMemo(() => accessibleDocuments.find((document) => document.id === activeId) ?? accessibleDocuments[0] ?? null, [accessibleDocuments, activeId]);
+  const sharedDocuments = useMemo(() => documents.filter((document) => document.ownerId !== activeUserId && document.sharedWith.includes(currentEmail)), [documents, activeUserId, currentEmail]);
+  const activeDocument = useMemo(() => documents.find((document) => document.id === activeId) ?? documents[0] ?? null, [documents, activeId]);
+  const visibleDocuments = useMemo(() => {
+    const query = documentSearch.trim().toLowerCase();
+    return documents.filter((document) => {
+      const owned = document.ownerId === activeUserId;
+      const matchesFilter = documentFilter === "all" || (documentFilter === "owned" ? owned : !owned);
+      const matchesSearch = !query || document.title.toLowerCase().includes(query) || document.ownerEmail.toLowerCase().includes(query);
+      return matchesFilter && matchesSearch;
+    });
+  }, [documents, activeUserId, documentFilter, documentSearch]);
 
-  const createDocument = useCallback(() => {
-    const document = newDocument(activeUserId);
-    setDocuments((current) => [document, ...current]);
-    setActiveId(document.id);
-  }, [activeUserId]);
+  const createDocument = useCallback(async () => {
+    if (!client || !user) return;
+    setPageError("");
+    try {
+      const document = await createRemoteDocument(client, user, { title: "Untitled document", content: emptyContent });
+      setDocuments((current) => [document, ...current]);
+      setActiveId(document.id);
+      setDashboardOpen(false);
+      setMobileNavOpen(false);
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Could not create the document.");
+    }
+  }, [client, user]);
 
   const importFile = useCallback(async (file: File) => {
+    if (!client || !user) return;
     setUploadError("");
     const isMarkdown = file.name.toLowerCase().endsWith(".md");
     const isText = file.name.toLowerCase().endsWith(".txt");
-    if (!isMarkdown && !isText) {
-      setUploadError("Choose a .txt or .md file to import.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError("This file is larger than 5 MB. Choose a smaller text or Markdown file.");
-      return;
-    }
-
+    if (!isMarkdown && !isText) { setUploadError("Choose a .txt or .md file to import."); return; }
+    if (file.size > 5 * 1024 * 1024) { setUploadError("This file is larger than 5 MB. Choose a smaller text or Markdown file."); return; }
     setUploading(true);
     try {
       const source = await file.text();
       if (!source.trim()) throw new Error("This file is empty. Choose a file with some text to import.");
-
       const html = isMarkdown
         ? DOMPurify.sanitize(await marked.parse(source, { async: false, gfm: true }), { USE_PROFILES: { html: true } })
-        : source.replace(/\r\n?/g, "\n").split(/\n{2,}/).map((paragraph) =>
-            `<p>${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`,
-          ).join("");
-
-      const importedDocument: DocumentRecord = {
-        ...newDocument(activeUserId),
-        title: file.name.replace(/\.(txt|md)$/i, "").trim() || "Untitled document",
-        importHtml: html,
-      };
-      setDocuments((current) => [importedDocument, ...current]);
-      setActiveId(importedDocument.id);
+        : source.replace(/\r\n?/g, "\n").split(/\n{2,}/).map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`).join("");
+      const document = await createRemoteDocument(client, user, { title: file.name.replace(/\.(txt|md)$/i, "").trim() || "Untitled document", content: emptyContent });
+      setDocuments((current) => [{ ...document, importHtml: html }, ...current]);
+      setActiveId(document.id);
+      setDashboardOpen(false);
       setMobileNavOpen(false);
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "We couldn’t read that file. Try another .txt or .md file.");
@@ -415,166 +284,147 @@ export default function Home() {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
-  }, [activeUserId]);
+  }, [client, user]);
+
+  const updateDocument = useCallback((id: string, updates: Partial<RemoteDocument>) => {
+    setDocuments((current) => current.map((document) => document.id === id ? { ...document, ...updates, updatedAt: Math.max(Date.now(), document.updatedAt + 1) } : document));
+    setDirtyDocumentIds((current) => new Set(current).add(id));
+    setSaveStatus("Saving changes…");
+  }, []);
+
+  const refreshDocuments = async () => {
+    if (!client || !user) return;
+    const nextDocuments = await listDocuments(client, user);
+    setDocuments(nextDocuments);
+  };
+
+  const grantAccess = async (email: string, permission: Permission) => {
+    if (!client || !user || !activeDocument) throw new Error("Sign in again to change sharing.");
+    await setPersonAccess(client, activeDocument.id, email, permission, user.id);
+    await refreshDocuments();
+  };
+  const revokeAccess = async (email: string) => {
+    if (!client || !user || !activeDocument) throw new Error("Sign in again to change sharing.");
+    await setPersonAccess(client, activeDocument.id, email, null, user.id);
+    await refreshDocuments();
+  };
+  const changePersonPermission = async (email: string, permission: Permission) => {
+    if (!client || !user || !activeDocument) throw new Error("Sign in again to change sharing.");
+    await setPersonAccess(client, activeDocument.id, email, permission, user.id);
+    await refreshDocuments();
+  };
+  const changeLinkPermission = async (permission: PublicPermission) => {
+    if (!client || !activeDocument) throw new Error("Sign in again to change sharing.");
+    await setLinkAccess(client, activeDocument.id, permission);
+    await refreshDocuments();
+  };
+
+  const importOldDrafts = async () => {
+    if (!client || !user) return;
+    setImportingLocalDrafts(true);
+    setPageError("");
+    try {
+      const imported: RemoteDocument[] = [];
+      for (const localDocument of localDrafts) {
+        imported.push(await createRemoteDocument(client, user, { title: localDocument.title, content: localDocument.content }));
+      }
+      setDocuments((current) => [...imported, ...current]);
+      setLocalDraftsImported(true);
+      window.localStorage.setItem(`papertrail.remote-imported.${user.id}`, "true");
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Some local documents could not be imported.");
+    } finally { setImportingLocalDrafts(false); }
+  };
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
+      if (user && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
-        createDocument();
+        void createDocument();
       }
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [createDocument]);
+  }, [createDocument, user]);
 
-  const updateDocument = useCallback((id: string, updates: Partial<DocumentRecord>) => {
-    setDocuments((current) => current.map((document) =>
-      document.id === id ? { ...document, ...updates, updatedAt: Date.now() } : document,
-    ));
-  }, []);
+  if (!hasSupabaseConfig()) return <SetupScreen />;
+  if (!authReady) return <main className="welcome-state"><div className="welcome-icon"><FileText size={23} /></div><p>Opening your workspace…</p></main>;
+  if (!user) return <SignInScreen client={client} />;
 
-  const switchDemoUser = (userId: string) => {
-    setActiveUserId(userId);
-    const firstAvailable = documents.find((document) => document.ownerId === userId || document.sharedWith.includes(userId));
-    setActiveId(firstAvailable?.id ?? null);
+  const shareUrl = activeDocument && typeof window !== "undefined" ? `${window.location.origin}/share/${activeDocument.shareToken}` : "";
+  const initials = currentEmail.slice(0, 2).toUpperCase() || "U";
+  const greetingName = currentEmail.split("@")[0]?.split(/[._-]/)[0] || "there";
+  const saveLabel = saveStatus.toLowerCase().includes("couldn’t") || saveStatus.toLowerCase().includes("couldn't")
+    ? "Failed"
+    : saveStatus.toLowerCase().includes("saving")
+      ? "Saving"
+      : "Saved";
+  const openDocument = (id: string) => {
+    setActiveId(id);
+    setDashboardOpen(false);
     setMobileNavOpen(false);
   };
-
-  const grantAccess = (userId: string) => {
-    if (!activeDocument || activeDocument.ownerId !== activeUserId) return;
-    updateDocument(activeDocument.id, { sharedWith: [...new Set([...activeDocument.sharedWith, userId])] });
+  const openShareForDocument = (id: string) => {
+    setActiveId(id);
+    setDashboardOpen(false);
+    setShareDialogOpen(true);
   };
 
-  const revokeAccess = (userId: string) => {
-    if (!activeDocument || activeDocument.ownerId !== activeUserId) return;
-    updateDocument(activeDocument.id, { sharedWith: activeDocument.sharedWith.filter((sharedUserId) => sharedUserId !== userId) });
-  };
+  return <main className="app-shell">
+    {mobileNavOpen && <button className="sidebar-scrim" aria-label="Close workspace navigation" onClick={() => setMobileNavOpen(false)} />}
+    <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+      <div className="sidebar-brand-row">
+        <Link className="brand" href="/" aria-label="Paper home" onClick={() => setDashboardOpen(true)}><span className="brand-mark"><span /></span><span>paper<span className="brand-period">.</span></span></Link>
+        <button className="sidebar-collapse-button" onClick={() => setSidebarCollapsed((current) => !current)} aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>{sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>
+      </div>
+      <label className="workspace-name-wrap"><span className="workspace-label">WORKSPACE</span><input className="workspace-name-input" aria-label="Workspace name" value={workspaceName} maxLength={48} onChange={(event) => setWorkspaceName(event.target.value)} onBlur={() => setWorkspaceName((current) => current.trim() || "My workspace")} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
+      <button className="new-document-button" onClick={() => void createDocument()} title="New document"><Plus className="plus-icon" size={17} /> <span className="sidebar-action-label">New document</span><span className="shortcut">⌘ N</span></button>
+      <button className="import-document-button" onClick={() => fileInputRef.current?.click()} disabled={uploading} title="Import a .txt or .md file"><Upload size={16} aria-hidden="true" /><span className="sidebar-action-label">{uploading ? "Importing file…" : "Import a file"}</span></button>
+      {!sidebarCollapsed && <p className="upload-helper">.txt or .md · up to 5 MB</p>}
+      <div className="sidebar-section-heading"><span>MY DOCUMENTS</span><span className="document-count">{ownedDocuments.length}</span></div>
+      <nav className="document-list" aria-label="My documents">{ownedDocuments.map((document) => <DocumentNavItem key={document.id} document={document} active={activeDocument?.id === document.id && !dashboardOpen} detail={editedLabel(document.updatedAt)} collapsed={sidebarCollapsed} canShare onClick={() => openDocument(document.id)} onShare={() => openShareForDocument(document.id)} />)}{!loadingDocuments && ownedDocuments.length === 0 && !sidebarCollapsed && <p className="sidebar-empty"><FileText size={17} /><span>Your first idea starts with a new document.</span></p>}</nav>
+      <div className="sidebar-section-heading shared-section-heading"><span>SHARED WITH ME</span><span className="document-count">{sharedDocuments.length}</span></div>
+      <nav className="document-list" aria-label="Documents shared with me">{sharedDocuments.map((document) => <DocumentNavItem key={document.id} document={document} active={activeDocument?.id === document.id && !dashboardOpen} detail={`From ${document.ownerEmail}`} collapsed={sidebarCollapsed} canShare={false} onClick={() => openDocument(document.id)} onShare={() => undefined} />)}{!loadingDocuments && sharedDocuments.length === 0 && !sidebarCollapsed && <p className="sidebar-empty"><FolderOpen size={17} /><span>Shared documents will appear here.</span></p>}</nav>
+      <div className="sidebar-footer"><div className="avatar">{initials}</div><div className="account-copy"><strong>{workspaceName}</strong><span title={currentEmail}>{currentEmail}</span></div></div>
+    </aside>
 
-  return (
-    <main className="app-shell">
-      {mobileNavOpen && <button className="sidebar-scrim" aria-label="Close workspace navigation" onClick={() => setMobileNavOpen(false)} />}
-      <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
-        <a className="brand" href="#" aria-label="Paper home">
-          <span className="brand-mark"><span /></span><span>paper<span className="brand-period">.</span></span>
-        </a>
-        <label className="workspace-name-wrap">
-          <span className="workspace-label">WORKSPACE NAME</span>
-          <input
-            className="workspace-name-input"
-            aria-label="Workspace name"
-            value={workspaceName}
-            maxLength={48}
-            onChange={(event) => setWorkspaceName(event.target.value)}
-            onBlur={() => setWorkspaceName((current) => current.trim() || "My workspace")}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-              if (event.key === "Escape") {
-                setWorkspaceName(window.localStorage.getItem(WORKSPACE_STORAGE_KEY) || "My workspace");
-                event.currentTarget.blur();
-              }
-            }}
-          />
-        </label>
-        <button className="new-document-button" onClick={() => { createDocument(); setMobileNavOpen(false); }}>
-          <span className="plus-icon">＋</span> New document <span className="shortcut">⌘ N</span>
-        </button>
-        <button className="import-document-button" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-          <span className="upload-icon" aria-hidden="true">↥</span>{uploading ? "Importing file…" : "Import a file"}
-        </button>
-        <p className="upload-helper">.txt or .md · up to 5 MB</p>
-        <div className="sidebar-section-heading"><span>MY DOCUMENTS</span><span className="document-count">{ownedDocuments.length}</span></div>
-        <nav className="document-list" aria-label="My documents">
-          {ownedDocuments.map((document) => <DocumentNavItem key={document.id} document={document} active={activeDocument?.id === document.id} detail={`Edited ${formatDate(document.updatedAt)}`} onClick={() => { setActiveId(document.id); setMobileNavOpen(false); }} />)}
-          {ownedDocuments.length === 0 && ready && <p className="sidebar-empty">Documents you create will appear here.</p>}
-        </nav>
-        <div className="sidebar-section-heading shared-section-heading"><span>SHARED WITH ME</span><span className="document-count">{sharedDocuments.length}</span></div>
-        <nav className="document-list" aria-label="Documents shared with me">
-          {sharedDocuments.map((document) => {
-            const owner = DEMO_USERS.find((user) => user.id === document.ownerId) ?? DEMO_USERS[0];
-            return <DocumentNavItem key={document.id} document={document} active={activeDocument?.id === document.id} detail={`From ${owner.name}`} onClick={() => { setActiveId(document.id); setMobileNavOpen(false); }} />;
-          })}
-          {sharedDocuments.length === 0 && ready && <p className="sidebar-empty">Shared documents will appear here.</p>}
-        </nav>
-        <div className="sidebar-footer">
-          <div className="avatar">{activeUser.initials}</div>
-          <label className="account-copy"><span>DEMO ACCOUNT</span><select aria-label="Switch demo account" className="account-select" value={activeUserId} onChange={(event) => switchDemoUser(event.target.value)}>{DEMO_USERS.map((user) => <option value={user.id} key={user.id}>{user.name}</option>)}</select></label>
-          <span className="more-dots" aria-hidden="true">•••</span>
+    <section className="main-panel">
+      <header className="app-header">
+        <div className="header-leading">
+          <button className="mobile-menu-button" aria-label="Open workspace navigation" onClick={() => setMobileNavOpen(true)}><Menu size={18} /></button>
+          <button className="desktop-sidebar-button" aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={() => setSidebarCollapsed((current) => !current)}>{sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>
+          <div className="breadcrumb"><button className="breadcrumb-home" onClick={() => setDashboardOpen(true)}>{workspaceName}</button><ChevronRight className="breadcrumb-slash" size={14} /><strong>{dashboardOpen ? "Home" : activeDocument?.title ?? "Documents"}</strong></div>
         </div>
-      </aside>
-
-      <section className="main-panel">
-        <header className="app-header">
-          <div className="header-leading">
-            <button className="mobile-menu-button" aria-label="Open workspace navigation" onClick={() => setMobileNavOpen(true)}><span>☰</span></button>
-            <div className="breadcrumb"><span>{workspaceName}</span><span className="breadcrumb-slash">/</span><strong>{activeDocument?.title ?? "Documents"}</strong></div>
+        <div className="header-actions">
+          {!dashboardOpen && <span className={`header-save-status save-${saveLabel.toLowerCase()}`} aria-live="polite">{saveLabel === "Saved" ? <Check size={14} /> : saveLabel === "Saving" ? <span className="save-spinner" /> : <X size={14} />}{saveLabel}</span>}
+          {!dashboardOpen && activeDocument?.ownerId === user.id && <button className="header-share-button" onClick={() => setShareDialogOpen(true)}><Share2 size={15} />Share</button>}
+          <div className="account-menu-wrap">
+            <button className="header-avatar" aria-label="Open account menu" aria-expanded={accountMenuOpen} onClick={() => setAccountMenuOpen((current) => !current)}>{initials}</button>
+            {accountMenuOpen && <div className="account-menu" role="menu"><span className="account-menu-email">{currentEmail}</span><button role="menuitem" onClick={() => { setAccountMenuOpen(false); void client?.auth.signOut(); }}><LogOut size={15} />Sign out</button></div>}
           </div>
-          <div className="header-actions">
-            <span className={`keyboard-hint ${storageError ? "storage-warning" : ""}`} aria-live="polite">
-              {storageError ? "Storage unavailable" : storageMode === "localstorage" ? "Saved in local storage" : "Saved in this browser"}
-            </span>
-            <button className="header-import-button" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-              <span aria-hidden="true">↥</span>{uploading ? "Importing" : "Import"}
-            </button>
-            <div className="header-avatar">{activeUser.initials}</div>
-          </div>
-        </header>
+        </div>
+      </header>
+      <input ref={fileInputRef} className="visually-hidden-input" type="file" accept=".txt,.md,text/plain,text/markdown" aria-label="Choose a text or Markdown file to import" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); event.target.value = ""; }} />
+      {pageError && <div className="upload-error" role="alert"><span aria-hidden="true"><AlertCircle size={16} /></span>{pageError}<button aria-label="Dismiss error" onClick={() => setPageError("")}><X size={15} /></button></div>}
+      {uploadError && <div className="upload-error" role="alert"><span aria-hidden="true"><AlertCircle size={16} /></span>{uploadError}<button aria-label="Dismiss import error" onClick={() => setUploadError("")}><X size={15} /></button></div>}
+      {localDrafts.length > 0 && !localDraftsImported && <div className="migration-banner"><div><strong>Bring your local documents into this account</strong><span>{localDrafts.length} document{localDrafts.length === 1 ? "" : "s"} on this device. Existing demo access lists must be re-shared by email.</span></div><button disabled={importingLocalDrafts} onClick={() => void importOldDrafts()}>{importingLocalDrafts ? "Importing…" : `Import ${localDrafts.length} documents`}</button></div>}
 
-        <input
-          ref={fileInputRef}
-          className="visually-hidden-input"
-          type="file"
-          accept=".txt,.md,text/plain,text/markdown"
-          aria-label="Choose a text or Markdown file to import"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) void importFile(file);
-            event.target.value = "";
-          }}
-        />
-
-        {uploadError && <div className="upload-error" role="alert"><span aria-hidden="true">!</span>{uploadError}<button aria-label="Dismiss import error" onClick={() => setUploadError("")}>×</button></div>}
-
-        {!ready ? (
-          <div className="welcome-state"><div className="welcome-icon">✎</div><p>Opening your workspace…</p></div>
-        ) : activeDocument ? (
-          <div className="editor-layout" key={activeDocument.id}>
-            <DocumentEditor
-              document={activeDocument}
-              owner={DEMO_USERS.find((user) => user.id === activeDocument.ownerId) ?? DEMO_USERS[0]}
-              currentUserId={activeUserId}
-              onContentChange={(content, importComplete) => updateDocument(activeDocument.id, {
-                content,
-                ...(importComplete ? { importHtml: undefined } : {}),
-              })}
-              onRename={(title) => updateDocument(activeDocument.id, { title })}
-              onOpenShare={() => setShareDialogOpen(true)}
-            />
+      {loadingDocuments && dashboardOpen ? <div className="dashboard-loading"><div className="dashboard-skeleton-heading" /><div className="dashboard-skeleton-tiles"><span /><span /></div><div className="dashboard-skeleton-grid">{[0, 1, 2, 3].map((item) => <span key={item} />)}</div></div> : dashboardOpen ? <section className="dashboard">
+        <div className="dashboard-welcome"><p className="dashboard-eyebrow">A LITTLE SPACE FOR YOUR IDEAS</p><h1>Good day, {greetingName}.</h1><p>Your thoughts, gathered in one quiet place.</p></div>
+        <div className="dashboard-actions">
+          <button className="create-tile" onClick={() => void createDocument()}><span className="dashboard-tile-icon"><Plus size={19} /></span><span><strong>New document</strong><small>Start with a blank page</small></span><ChevronRight size={17} className="dashboard-tile-arrow" /></button>
+          <button className="import-tile" onClick={() => fileInputRef.current?.click()} disabled={uploading}><span className="dashboard-tile-icon"><Upload size={18} /></span><span><strong>{uploading ? "Importing file…" : "Import file"}</strong><small>.txt or .md · up to 5 MB</small></span><ChevronRight size={17} className="dashboard-tile-arrow" /></button>
+        </div>
+        <div className="documents-heading"><div><p className="dashboard-eyebrow">YOUR LIBRARY</p><h2>Your documents</h2></div><span className="library-count">{documents.length} {documents.length === 1 ? "document" : "documents"}</span></div>
+        <div className="document-controls">
+          <div className="document-tabs" role="tablist" aria-label="Filter documents">
+            {(["all", "owned", "shared"] as const).map((filter) => <button key={filter} role="tab" aria-selected={documentFilter === filter} className={documentFilter === filter ? "document-tab document-tab-active" : "document-tab"} onClick={() => setDocumentFilter(filter)}>{filter === "all" ? "All" : filter === "owned" ? "Owned" : "Shared"}<span>{filter === "all" ? documents.length : filter === "owned" ? ownedDocuments.length : sharedDocuments.length}</span></button>)}
           </div>
-        ) : (
-          <div className="welcome-state">
-            <div className="welcome-icon">✎</div>
-            <p className="welcome-eyebrow">A clear space to think</p>
-            <h1>Your ideas start here.</h1>
-            <p className="welcome-description">Create a document and get your thoughts down. Everything saves automatically on this device.</p>
-            <div className="welcome-actions">
-              <button className="welcome-button" onClick={createDocument}><span>＋</span> Create a document</button>
-              <button className="welcome-button welcome-import-button" onClick={() => fileInputRef.current?.click()} disabled={uploading}><span>↥</span> {uploading ? "Importing…" : "Import a file"}</button>
-            </div>
-            <p className="upload-format-note">Bring in a .txt or .md file · up to 5 MB</p>
-          </div>
-        )}
-      </section>
-      {shareDialogOpen && activeDocument && activeDocument.ownerId === activeUserId && (
-        <ShareDialog
-          document={activeDocument}
-          owner={activeUser}
-          users={DEMO_USERS}
-          onGrant={grantAccess}
-          onRevoke={revokeAccess}
-          onClose={() => setShareDialogOpen(false)}
-        />
-      )}
-    </main>
-  );
+          <label className="document-search"><Search size={16} /><input value={documentSearch} onChange={(event) => setDocumentSearch(event.target.value)} placeholder="Search documents" aria-label="Search documents" />{documentSearch && <button aria-label="Clear search" onClick={() => setDocumentSearch("")}><X size={14} /></button>}</label>
+        </div>
+        {visibleDocuments.length ? <div className="document-grid">{visibleDocuments.map((document, index) => <DocumentCard key={document.id} document={document} owned={document.ownerId === user.id} index={index} onOpen={() => openDocument(document.id)} />)}</div> : <div className="dashboard-empty"><span className="dashboard-empty-icon"><AlignLeft size={20} /></span><h3>{documents.length === 0 ? "A fresh page is waiting." : "No documents found."}</h3><p>{documents.length === 0 ? "Create your first document or bring in a file to get started." : "Try another search or choose a different filter."}</p>{documents.length === 0 && <button onClick={() => void createDocument()}><Plus size={16} />Create a document</button>}</div>}
+      </section> : activeDocument ? <div className="editor-layout" key={activeDocument.id}><DocumentEditor document={activeDocument} currentUserId={user.id} onChange={(content, importComplete) => updateDocument(activeDocument.id, { content, ...(importComplete ? { importHtml: undefined } : {}) })} onRename={(title) => updateDocument(activeDocument.id, { title })} /></div> : null}
+    </section>
+    {shareDialogOpen && activeDocument && client && user && activeDocument.ownerId === user.id && <ShareDialog document={activeDocument} userEmail={currentEmail} linkUrl={shareUrl} onGrant={grantAccess} onRevoke={revokeAccess} onPermissionChange={changePersonPermission} onLinkPermissionChange={changeLinkPermission} onClose={() => setShareDialogOpen(false)} />}
+  </main>;
 }
