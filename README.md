@@ -25,4 +25,10 @@ Open [http://localhost:3000](http://localhost:3000). To create a production buil
 
 The importer accepts `.txt` and `.md` files up to 5 MB. Other file types are not supported. Imported documents are saved locally in the current browser, like documents created in the editor.
 
+## Sharing demo
+
+The sidebar account selector switches between three seeded demo accounts: Adeesha Sandaruwan, Maya Chen, and Jordan Lee. As a document owner, use **Share** to grant either other account edit access. Switch to that account to find the document under **Shared with me** and open or edit it. The owner can remove access from the same dialog.
+
+This is a lightweight local demo: account selection and access lists are stored in the current browser. It does not provide real authentication or cross-device sharing.
+
 Documents are local to the current browser profile and device. This first feature does not include accounts, cloud sync, collaboration, or sharing; persistence and sharing across users are separate assignment capabilities.
