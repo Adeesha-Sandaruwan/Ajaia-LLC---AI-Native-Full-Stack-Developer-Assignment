@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import Link from "next/link";
 
-export function SignInScreen({ client }: { client: SupabaseClient | null }) {
+export function SignInScreen({ client, onDemo }: { client: SupabaseClient | null; onDemo: () => void }) {
   const [email, setEmail] = useState("");
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
@@ -36,12 +36,14 @@ export function SignInScreen({ client }: { client: SupabaseClient | null }) {
         <button className="auth-submit" disabled={sending || !client}>{sending ? "Sending link…" : "Continue with email"}</button>
         {error && <p className="auth-error" role="alert">{error}</p>}
       </form>}
+      <div className="auth-divider"><span>or</span></div>
+      <button className="demo-submit" type="button" onClick={onDemo}>Continue without signing in</button>
       <p className="auth-footnote">A new account is created automatically the first time you sign in.</p>
     </section>
   </main>;
 }
 
-export function SetupScreen() {
+export function SetupScreen({ onDemo }: { onDemo?: () => void }) {
   return <main className="auth-shell"><section className="auth-card setup-card">
     <Link className="brand auth-brand" href="/"><span className="brand-mark"><span /></span><span>paper<span className="brand-period">.</span></span></Link>
     <p className="welcome-eyebrow">ONE LAST SETUP STEP</p>
@@ -49,5 +51,6 @@ export function SetupScreen() {
     <p className="auth-description">Real accounts and sharing need a Supabase project. Add its URL and publishable key to your deployment environment to enable sign-in, document storage, and link access.</p>
     <pre className="setup-env"><code>NEXT_PUBLIC_SUPABASE_URL=…{"\n"}NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=…</code></pre>
     <p className="auth-footnote">Run the SQL migration in <code>supabase/migrations</code> before signing in. External email sign-in links require custom SMTP in Supabase.</p>
+    {onDemo && <button className="demo-submit setup-demo-submit" type="button" onClick={onDemo}>Continue without signing in</button>}
   </section></main>;
 }

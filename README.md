@@ -4,9 +4,9 @@ A small Next.js document editor for the Ajaia AI-Native Full Stack Developer ass
 
 ## Local setup
 
-Requirements: Node.js 20.9 or newer and a Supabase project.
+Requirements: Node.js 20.9 or newer. A Supabase project is optional for the no-login demo and required for real accounts and sharing.
 
-1. Run [`supabase/migrations/20261204000000_real_document_sharing.sql`](./supabase/migrations/20261204000000_real_document_sharing.sql) in the Supabase SQL Editor.
+1. For a fresh Supabase project, run the SQL files in [`supabase/migrations`](./supabase/migrations) in filename order. If you already ran the original sharing migration, run only [`20261204010000_fix_document_insert_rls.sql`](./supabase/migrations/20261204010000_fix_document_insert_rls.sql) to fix the document insert policy.
 2. Copy `.env.example` to `.env.local` and fill in the project URL and publishable key from the Supabase project settings. The publishable key is designed for client use; row-level security protects the database. Never put a Supabase secret/service-role key in a `NEXT_PUBLIC_` variable.
 3. In Supabase Auth URL Configuration, set the local Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/callback` and `http://localhost:3000/auth/confirm` as redirect URLs. Add the equivalent URLs for the deployed domain. Keep email confirmation enabled.
 4. In Supabase Auth > Email Templates, set the **Magic link** template link to `<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink">Sign in to Paper</a>`, and set the **Confirm signup** template link to `<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=signup">Confirm your Paper account</a>`. These token-hash links let the recipient accept an invitation in their own browser.
@@ -17,7 +17,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Enter your email and follow the magic link. New accounts are created through Supabase Auth.
+Open [http://localhost:3000](http://localhost:3000). Choose **Continue without signing in** for a local demo, or enter your email and follow the magic link for a real account. Demo documents are saved in this browser only and are not shared or synced. The real account path continues to use Supabase Auth and cloud storage.
 
 Run the checks with `npm run lint`, `npm test`, and `npm run build`.
 
@@ -26,6 +26,7 @@ Run the checks with `npm run lint`, `npm test`, and `npm run build`.
 - Create and edit rich-text documents with headings, bold, italic, underline, and lists.
 - Import `.txt` and `.md` files up to 5 MB. Markdown headings, emphasis, and lists are converted to editor content. Unsupported types, empty files, and oversized files are rejected.
 - Documents and sharing permissions are stored in Supabase Postgres. Rich-text content is saved as TipTap JSON.
+- The no-login demo saves documents in IndexedDB with a localStorage fallback. Demo data is isolated from real accounts and does not support cross-user sharing.
 - Add people by email and assign Viewer or Editor access. They receive a sign-in email and, after signing in with that same address, see the document under **Shared with me**. Configure [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) to send email to external addresses.
 - Turn on **Anyone with the link** to create a public viewer or editor link. The URL contains an unguessable token. Turning general access back to **Restricted** immediately disables that link.
 - Older browser-local documents remain on the device until the signed-in owner chooses **Import documents**. Previous demo-account access lists are not carried over; re-share those documents using real email addresses.

@@ -89,11 +89,12 @@ export async function createRemoteDocument(
   const email = user.email?.trim().toLowerCase();
   if (!email) throw new Error("Your account does not have a verified email address.");
   const result = await client.from("documents").insert({
-    owner_id: user.id,
-    owner_email: email,
     title: document.title,
     content: document.content,
   }).select("*").single();
+  if (result.error?.code === "42501") {
+    throw new Error("The database blocked document creation. Apply the latest migration in supabase/migrations to update the documents row-level security policy, then try again.");
+  }
   throwIfError(result.error);
   return mapDocument(result.data as DocumentRow, [], user);
 }

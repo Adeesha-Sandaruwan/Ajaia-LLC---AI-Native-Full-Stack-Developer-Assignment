@@ -1,6 +1,6 @@
 create table if not exists public.documents (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references auth.users(id) on delete cascade,
+  owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   owner_email text not null,
   title text not null default 'Untitled document' check (length(btrim(title)) between 1 and 120),
   content jsonb not null default '{"type":"doc","content":[{"type":"paragraph"}]}'::jsonb check (jsonb_typeof(content) = 'object'),
@@ -54,7 +54,7 @@ create policy "document members can read documents"
   on public.documents for select to authenticated using (public.can_access_document(id));
 create policy "users can create their own documents"
   on public.documents for insert to authenticated
-  with check (owner_id = (select auth.uid()) and owner_email = lower((select auth.jwt() ->> 'email')));
+  with check (owner_id = (select auth.uid()));
 create policy "owners and editors can update documents"
   on public.documents for update to authenticated
   using (public.can_edit_document(id)) with check (public.can_edit_document(id));
